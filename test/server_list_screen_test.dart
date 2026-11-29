@@ -136,6 +136,25 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
+  testWidgets('Retry after a failed first load shows the spinner while it reloads', (tester) async {
+    var gate = Completer<http.Response>()..complete(http.Response('bad gateway', 502));
+    final api = PterodactylApiClient(credentials, client: MockClient((_) => gate.future));
+    addTearDown(api.close);
+    await pumpList(tester, api);
+    await tester.pumpAndSettle();
+    expect(find.text('Request failed (502)'), findsOneWidget);
+
+    gate = Completer<http.Response>();
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget,
+        reason: 'with nothing on screen, Retry must visibly do something');
+
+    gate.complete(http.Response(oneServer('Survival'), 200));
+    await tester.pumpAndSettle();
+    expect(find.text('Survival'), findsOneWidget);
+  });
+
   testWidgets('pull to refresh also works on the error state', (tester) async {
     var healthy = false;
     final api = PterodactylApiClient(

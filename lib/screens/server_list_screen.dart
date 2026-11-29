@@ -21,12 +21,15 @@ class ServerListScreen extends StatefulWidget {
 class _ServerListScreenState extends State<ServerListScreen> {
   late final PterodactylApiClient _client;
   late Future<List<PteroServer>> _future;
+  // True once any load succeeded: from then on a failed refresh keeps the list.
+  var _loaded = false;
 
   @override
   void initState() {
     super.initState();
     _client = widget.apiClient ?? PterodactylApiClient(widget.credentials);
     _future = _client.listServers();
+    _future.then<void>((_) => _loaded = true, onError: (Object _) {});
   }
 
   @override
@@ -36,23 +39,34 @@ class _ServerListScreenState extends State<ServerListScreen> {
   }
 
   Future<void> _refresh() async {
+    final request = _client.listServers();
+    final hadList = _loaded;
+    // Nothing loaded yet (first load failed): show the spinner and the new
+    // result as before, so Retry visibly does something. The closure must be a
+    // block: a Future returned from setState triggers a framework assertion.
+    if (!hadList) {
+      setState(() {
+        _future = request;
+      });
+    }
     try {
-      final servers = await _client.listServers();
+      final servers = await request;
       if (!mounted) return;
       // Hand the loaded list to the FutureBuilder as a completed future, so a
-      // failure below can't blank it: _future is only replaced on success, and
-      // the old future keeps rendering whatever it last had.
+      // later failure can't blank it: with a list on screen, _future is only
+      // replaced on success.
       setState(() {
         _future = Future.value(servers);
+        _loaded = true;
       });
-    } catch (_) {
-      // The FutureBuilder keeps showing what it had — a loaded list stays on
-      // screen, a failed first load keeps its error view — so the failure is
-      // announced here instead of replacing the whole body. Don't rethrow into
+    } catch (e) {
+      // Without a list the FutureBuilder already renders the error. With one,
+      // keep it on screen and announce the failure instead. Don't rethrow into
       // onRefresh.
-      if (!mounted) return;
+      if (!mounted || !hadList) return;
+      final why = e is ApiException ? ' (${e.message})' : '';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Couldn't refresh your servers. Please try again.")),
+        SnackBar(content: Text("Couldn't refresh your servers$why. Please try again.")),
       );
     }
   }
