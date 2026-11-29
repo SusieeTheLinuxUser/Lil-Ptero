@@ -36,17 +36,24 @@ class _ServerListScreenState extends State<ServerListScreen> {
   }
 
   Future<void> _refresh() async {
-    // Capture the new request before setState. The closure must be a block:
-    // an assignment expression (`() => _future = f`) returns the assigned
-    // value, and a Future from setState triggers a framework assertion.
-    final future = _client.listServers();
-    setState(() {
-      _future = future;
-    });
     try {
-      await future;
+      final servers = await _client.listServers();
+      if (!mounted) return;
+      // Hand the loaded list to the FutureBuilder as a completed future, so a
+      // failure below can't blank it: _future is only replaced on success, and
+      // the old future keeps rendering whatever it last had.
+      setState(() {
+        _future = Future.value(servers);
+      });
     } catch (_) {
-      // FutureBuilder already renders the error; don't rethrow into onRefresh.
+      // The FutureBuilder keeps showing what it had — a loaded list stays on
+      // screen, a failed first load keeps its error view — so the failure is
+      // announced here instead of replacing the whole body. Don't rethrow into
+      // onRefresh.
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Couldn't refresh your servers. Please try again.")),
+      );
     }
   }
 

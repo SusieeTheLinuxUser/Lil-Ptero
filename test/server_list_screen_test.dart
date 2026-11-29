@@ -104,6 +104,38 @@ void main() {
     expect(find.text('Renamed'), findsOneWidget);
   });
 
+  testWidgets('a failed refresh keeps the loaded list on screen', (tester) async {
+    var healthy = true;
+    final api = PterodactylApiClient(
+      credentials,
+      client: MockClient((_) async {
+        if (healthy) return http.Response(oneServer('Survival'), 200);
+        return http.Response('bad gateway', 502);
+      }),
+    );
+    addTearDown(api.close);
+    await pumpList(tester, api);
+    await tester.pumpAndSettle();
+    expect(find.text('Survival'), findsOneWidget);
+
+    healthy = false;
+    await tester.drag(find.text('Survival'), const Offset(0, 400));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Survival'), findsOneWidget, reason: 'a failed refresh must not blank the loaded list');
+    expect(find.text('Request failed (502)'), findsNothing, reason: 'no full-screen error replaces the list');
+    expect(find.byType(SnackBar), findsOneWidget, reason: 'the failure is still announced');
+
+    healthy = true; // a later refresh recovers
+    await tester.drag(find.text('Survival'), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Survival'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5)); // let the failure SnackBar expire
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   testWidgets('pull to refresh also works on the error state', (tester) async {
     var healthy = false;
     final api = PterodactylApiClient(
