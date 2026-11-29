@@ -60,6 +60,20 @@ void main() {
     expect(bars[2].value, 0.0, reason: 'an unlimited disk limit shows no fraction');
   });
 
+  testWidgets("an out-of-range cpu_absolute doesn't print Infinity", (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    // A number too big for a double (1e999) is valid JSON but decodes to
+    // infinity, which jsonEncode refuses — so it goes in as a raw string.
+    const body = '{"attributes":{"current_state":"running","resources":{'
+        '"memory_bytes":536870912,"cpu_absolute":1e999,"disk_bytes":2147483648,'
+        '"network_rx_bytes":0,"network_tx_bytes":0,"uptime":61000}}}';
+    await pumpOverview(tester, server: server, onRequest: (_) async => http.Response(body, 200));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Infinity'), findsNothing);
+    expect(find.text('0.0%'), findsOneWidget);
+  });
+
   testWidgets('an offline server shows the OFFLINE chip', (tester) async {
     const server = PteroServer(identifier: 'abc', name: 'Survival');
     await pumpOverview(

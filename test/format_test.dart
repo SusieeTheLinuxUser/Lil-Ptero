@@ -17,6 +17,13 @@ void main() {
     test('units cap at terabytes', () {
       expect(formatBytes(1024 * 1024 * 1024 * 1024 * 1024), '1024.0 TB');
     });
+    test('the biggest possible byte count still formats without crashing', () {
+      expect(formatBytes(9223372036854775807), '8388608.0 TB');
+    });
+    test('a negative value stays plain bytes (never enters the loop)', () {
+      expect(formatBytes(-1), '-1 B');
+      expect(formatBytes(-1024), '-1024 B');
+    });
   });
 
   group('formatUptime', () {

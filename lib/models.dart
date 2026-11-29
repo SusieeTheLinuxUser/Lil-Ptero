@@ -68,10 +68,15 @@ class ServerResources {
   factory ServerResources.fromJson(Map<String, dynamic> json) {
     final attributes = (json['attributes'] as Map?)?.cast<String, dynamic>() ?? json;
     final resources = (attributes['resources'] as Map?)?.cast<String, dynamic>() ?? const {};
+    // Unlike the toInt() fields, toDouble() can't throw on an out-of-range
+    // payload number (1e999 decodes to infinity), so it has to be caught here:
+    // non-finite CPU falls back to 0 like a missing value, and the overview
+    // never prints "Infinity%".
+    final cpu = (resources['cpu_absolute'] as num?)?.toDouble() ?? 0;
     return ServerResources(
       currentState: parseServerState(attributes['current_state'] as String?),
       memoryBytes: (resources['memory_bytes'] as num?)?.toInt() ?? 0,
-      cpuAbsolute: (resources['cpu_absolute'] as num?)?.toDouble() ?? 0,
+      cpuAbsolute: cpu.isFinite ? cpu : 0,
       diskBytes: (resources['disk_bytes'] as num?)?.toInt() ?? 0,
       networkRxBytes: (resources['network_rx_bytes'] as num?)?.toInt() ?? 0,
       networkTxBytes: (resources['network_tx_bytes'] as num?)?.toInt() ?? 0,
