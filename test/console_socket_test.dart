@@ -36,6 +36,7 @@ void main() {
   var redirectHandshake = false;
   late Completer<void> refreshStarted;
   late Completer<void> handshakeStarted;
+  String? lastOrigin;
   Completer<void>? allowHandshake;
 
   setUp(() async {
@@ -47,6 +48,7 @@ void main() {
     allowHandshake = null;
     server.listen((request) async {
       connections++;
+      lastOrigin = request.headers.value('Origin');
       if (redirectHandshake) {
         request.response
           ..statusCode = HttpStatus.found
@@ -114,6 +116,25 @@ void main() {
 
     await expectLater(insecure.connect(), throwsA(isA<ApiException>()));
     expect(insecure.state, ConsoleConnectionState.connecting);
+  });
+
+  test('sends the panel origin, not the typed URL, as the handshake Origin', () async {
+    // Wings accepts the socket only when Origin equals its panel URL exactly.
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://Panel.Example.com/sub', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response(
+            jsonEncode({'data': {'token': 'test-token', 'socket': 'ws://127.0.0.1:${server.port}'}}),
+            200,
+          )),
+    );
+    final mixedCase = ConsoleSocket(api, 'abc');
+    addTearDown(() async {
+      await mixedCase.dispose();
+      api.close();
+    });
+
+    await mixedCase.connect();
+    expect(lastOrigin, 'https://panel.example.com');
   });
 
   test('does not follow websocket handshake redirects', () async {

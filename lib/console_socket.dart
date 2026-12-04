@@ -145,7 +145,9 @@ class ConsoleSocket {
         ..set(HttpHeaders.upgradeHeader, 'websocket')
         ..set('Sec-WebSocket-Key', nonce)
         ..set('Sec-WebSocket-Version', '13')
-        ..set('Origin', apiClient.credentials.panelUrl);
+        // Wings compares Origin to its panel URL as an exact string, as a browser
+        // sends it: scheme and lowercase host only, no path.
+        ..set('Origin', Uri.parse(apiClient.credentials.panelUrl).origin);
       final response = await request.close().timeout(timeout);
       final expected = base64Encode(sha1.convert(utf8.encode('$nonce'
           '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')).bytes);
