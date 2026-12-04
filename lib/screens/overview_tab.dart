@@ -24,6 +24,9 @@ class OverviewTab extends StatefulWidget {
 
 class _OverviewTabState extends State<OverviewTab> {
   late final PterodactylApiClient _api;
+  // An injected apiClient is shared (ServerDetailScreen hands the same one to
+  // both tabs), so only a client created here may be closed in dispose.
+  late final bool _ownApiClient;
   Timer? _timer;
   ServerResources? _resources;
   String? _error;
@@ -33,6 +36,7 @@ class _OverviewTabState extends State<OverviewTab> {
   @override
   void initState() {
     super.initState();
+    _ownApiClient = widget.apiClient == null;
     _api = widget.apiClient ?? PterodactylApiClient(widget.credentials);
     _poll();
     _timer = Timer.periodic(const Duration(seconds: 4), (_) => _poll());
@@ -41,7 +45,7 @@ class _OverviewTabState extends State<OverviewTab> {
   @override
   void dispose() {
     _timer?.cancel();
-    _api.close();
+    if (_ownApiClient) _api.close();
     super.dispose();
   }
 
