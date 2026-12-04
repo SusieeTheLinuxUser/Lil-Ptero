@@ -10,6 +10,20 @@ import 'package:pterodactyl_mobile/credentials.dart';
 import 'package:pterodactyl_mobile/models.dart';
 import 'package:pterodactyl_mobile/screens/overview_tab.dart';
 
+/// A mock HTTP client that records [close] calls, so tests can tell whether
+/// the widget closed the API client it was given.
+class _CloseTrackingClient extends MockClient {
+  _CloseTrackingClient(super.handler);
+
+  var closeCount = 0;
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
+}
+
 void main() {
   const credentials = Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only');
 
@@ -172,5 +186,21 @@ void main() {
     expect(find.text('Request failed (409)'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Start')).onPressed, isNotNull,
         reason: 'a failed action must not leave the buttons stuck');
+  });
+
+  testWidgets('dispose does not close an injected api client', (tester) async {
+    // ServerDetailScreen hands one shared client to both tabs: closing it here
+    // would kill the console tab's socket.
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    final httpClient = _CloseTrackingClient((_) async => http.Response(resourcesBody(), 200));
+    final api = PterodactylApiClient(credentials, client: httpClient);
+    addTearDown(api.close); // keep the closeCount assertion below honest
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: OverviewTab(credentials: credentials, server: server, apiClient: api)),
+    ));
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink()); // disposes the tab (and its poll timer)
+    expect(httpClient.closeCount, 0, reason: 'an injected client is owned by the caller, not the tab');
   });
 }
