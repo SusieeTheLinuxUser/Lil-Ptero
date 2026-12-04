@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -117,6 +118,28 @@ void main() {
       );
     });
   }
+
+  test('HTTP 429 explains that the panel is rate limiting requests', () async {
+    await expectLater(
+      clientFor(http.Response('', 429)).listServers(),
+      throwsA(isA<ApiException>()
+          .having((e) => e.statusCode, 'statusCode', 429)
+          .having((e) => e.message, 'message', 'Panel is rate limiting requests. Please wait and try again.')),
+    );
+  });
+
+  test('a request timeout gets a clear message without exposing exception details', () async {
+    final api = PterodactylApiClient(
+      credentials,
+      client: MockClient((_) async => throw TimeoutException('transport detail: ${credentials.apiKey}')),
+    );
+    addTearDown(api.close);
+
+    await expectLater(
+      api.listServers(),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Panel request timed out. Try again.')),
+    );
+  });
 
   for (final body in ['<html>Login</html>', '', 'null', '[]', '{"data":[{}]}']) {
     test('invalid server list $body becomes a safe ApiException', () async {
