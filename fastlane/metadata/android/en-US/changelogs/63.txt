@@ -1,6 +1,6 @@
 - New: console reconnects on its own with a countdown banner
-- New: loads all server pages, not just page 1
+- New: server list loads up to 50 pages instead of just page 1
 - New: screen-reader labels for console, gauges, and settings
-- Security: send panel Origin on console socket; block redirects and plain ws://
+- Security: send panel Origin on console socket; block redirects and non-loopback ws://
 - Android 15 background watcher stability fix; safe login migration
 - Fixed: pull-to-refresh/Retry, rate-limit & timeout messages, //host URLs, token races, Infinity% CPU
