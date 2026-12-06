@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api_client.dart';
 import '../credentials.dart';
 import '../format.dart';
+import '../notification_prefs.dart';
 import 'server_list_screen.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -55,6 +56,7 @@ class _SetupScreenState extends State<SetupScreen> {
     try {
       await client.listServers();
       await Credentials.save(credentials);
+      NotificationPrefs.newSession(); // a fresh login ends any disconnected session
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => ServerListScreen(credentials: credentials, apiClient: widget.apiClient)),

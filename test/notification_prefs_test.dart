@@ -169,4 +169,44 @@ void main() {
     expect(stored.containsKey('notifications_enabled'), isFalse); // absent reads as disabled in load()
     expect(NotificationPrefs.enabled.value, isFalse);
   });
+
+  test('a disconnect queued behind an in-flight opt-in runs only after it settles', () async {
+    permission(granted: true);
+    final gate = Completer<void>();
+    startGates.add(gate); // the opt-in's start() hangs on this gate
+    final enable = NotificationPrefs.setEnabled(true);
+    await flush();
+    final disconnect = NotificationPrefs.disableForDisconnect();
+    await flush();
+    // The shutdown must not have written 'false' while the opt-in is in flight.
+    expect(stored['notifications_enabled'], 'true');
+    gate.complete();
+    expect(await enable, isTrue);
+    await disconnect;
+    expect(stored['notifications_enabled'], 'false');
+    expect(NotificationPrefs.enabled.value, isFalse);
+  });
+
+  test('an opt-in queued behind a disconnect shutdown is rejected', () async {
+    permission(granted: true);
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    final disconnect = NotificationPrefs.disableForDisconnect();
+    final optIn = NotificationPrefs.setEnabled(true); // e.g. tapped while disconnect is awaiting
+    await disconnect;
+    expect(await optIn, isFalse);
+    expect(stored['notifications_enabled'], 'false');
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(calls.where((c) => c == 'service.start'), isEmpty);
+  });
+
+  test('a new session accepts opt-ins again after a disconnect shutdown', () async {
+    permission(granted: true);
+    await NotificationPrefs.disableForDisconnect();
+    expect(await NotificationPrefs.setEnabled(true), isFalse); // still the disconnected session
+    NotificationPrefs.newSession(); // a fresh login
+    expect(await NotificationPrefs.setEnabled(true), isTrue);
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(stored['notifications_enabled'], 'true');
+  });
 }
