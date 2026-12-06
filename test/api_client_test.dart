@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -109,7 +110,7 @@ void main() {
     expect(sent, isFalse);
   });
 
-  for (final status in [302, 401, 403, 500]) {
+  for (final status in [302, 401, 403, 404, 409, 429, 500, 502, 503]) {
     test('HTTP $status becomes an ApiException before parsing the body', () async {
       await expectLater(
         clientFor(http.Response('<html>Error</html>', status)).listServers(),
@@ -117,6 +118,28 @@ void main() {
       );
     });
   }
+
+  test('HTTP 429 explains that the panel is rate limiting requests', () async {
+    await expectLater(
+      clientFor(http.Response('', 429)).listServers(),
+      throwsA(isA<ApiException>()
+          .having((e) => e.statusCode, 'statusCode', 429)
+          .having((e) => e.message, 'message', 'Panel is rate limiting requests. Please wait and try again.')),
+    );
+  });
+
+  test('a request timeout gets a clear message without exposing exception details', () async {
+    final api = PterodactylApiClient(
+      credentials,
+      client: MockClient((_) async => throw TimeoutException('transport detail: ${credentials.apiKey}')),
+    );
+    addTearDown(api.close);
+
+    await expectLater(
+      api.listServers(),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Panel request timed out. Try again.')),
+    );
+  });
 
   for (final body in ['<html>Login</html>', '', 'null', '[]', '{"data":[{}]}']) {
     test('invalid server list $body becomes a safe ApiException', () async {
@@ -126,6 +149,17 @@ void main() {
       );
     });
   }
+
+  test('an out-of-range number in the payload becomes a safe ApiException', () async {
+    // jsonDecode maps 1e999 to infinity, so num.toInt() throws
+    // UnsupportedError — not the TypeError the other junk payloads produce.
+    await expectLater(
+      clientFor(http.Response(
+          '{"data":[{"attributes":{"identifier":"a","name":"A","limits":{"memory":1e999}}}]}', 200))
+          .listServers(),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Invalid response from panel')),
+    );
+  });
 
   test('all GET endpoints wrap invalid payload types', () async {
     final api = clientFor(http.Response('{"attributes":[],"data":[]}', 200));

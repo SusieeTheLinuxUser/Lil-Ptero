@@ -34,6 +34,20 @@ class _StubSocket extends ConsoleSocket {
   void sendCommand(String command) {}
 }
 
+/// A mock HTTP client that records [close] calls, so tests can tell whether
+/// the widget closed the API client it was given.
+class _CloseTrackingClient extends MockClient {
+  _CloseTrackingClient(super.handler);
+
+  var closeCount = 0;
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
+}
+
 void main() {
   testWidgets('rapid reconnect taps do not dispose the new connection', (tester) async {
     final response = Completer<http.Response>();
@@ -159,5 +173,76 @@ void main() {
     expect(find.text('Console disconnected'), findsNothing);
     expect(find.text('Reconnect'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('dispose does not close an injected api client', (tester) async {
+    // ServerDetailScreen hands one shared client to both tabs: closing it here
+    // would kill the other tab's polling.
+    final httpClient = _CloseTrackingClient((_) async => http.Response('', 500));
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: httpClient,
+    );
+    addTearDown(api.close); // keep the closeCount assertion below honest
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink()); // disposes the tab
+    expect(httpClient.closeCount, 0, reason: 'an injected client is owned by the caller, not the tab');
+  });
+
+  testWidgets('dispose closes the api client the tab created itself', (tester) async {
+    PterodactylApiClient? ownedApi;
+    final sockets = <_StubSocket>[];
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              // no apiClient: the tab creates and owns one
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (api, identifier) {
+                ownedApi = api;
+                final socket = _StubSocket(api, identifier);
+                sockets.add(socket);
+                return socket;
+              },
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    final api = ownedApi;
+    expect(api, isNotNull);
+
+    await tester.pumpWidget(const SizedBox.shrink()); // disposes the tab
+    // The owned client is closed: a further request fails before any network
+    // I/O with the http package's "already closed" error.
+    await expectLater(
+      api!.listServers(),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', contains('already closed'))),
+    );
   });
 }

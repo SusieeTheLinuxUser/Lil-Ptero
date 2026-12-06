@@ -55,6 +55,16 @@ void main() {
       expect(resources.currentState, ServerState.unknown);
       expect(resources.memoryBytes, 0);
     });
+
+    test('an out-of-range cpu_absolute (1e999 decodes to infinity) falls back to 0', () {
+      final resources = ServerResources.fromJson({
+        'attributes': {
+          'current_state': 'running',
+          'resources': {'cpu_absolute': 1e999},
+        },
+      });
+      expect(resources.cpuAbsolute, 0);
+    });
   });
 
   group('WebsocketDetails.fromJson', () {

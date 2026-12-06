@@ -110,4 +110,28 @@ void main() {
     );
     expect(requests, isEmpty);
   });
+
+  test('a junk last-check stamp is ignored and the check runs', () async {
+    store[lastCheckKey] = 'not-a-number';
+    await UpdatePrefs.maybeCheckAndNotify(
+      fdroidClient: fdroidClient((_) async => http.Response(
+            '{"suggestedVersionCode":5,"packages":[{"versionName":"0.1.4","versionCode":5}]}',
+            200,
+          )),
+    );
+    expect(requests, isNotEmpty, reason: 'an unreadable stamp must not skip the check');
+    expect(int.tryParse(store[lastCheckKey] ?? ''), isNotNull, reason: 'a finished check restamps validly');
+  });
+
+  test('a junk saved toggle loads as on (the default)', () async {
+    store['update_check_enabled'] = 'maybe';
+    await UpdatePrefs.load();
+    expect(UpdatePrefs.enabled.value, isTrue);
+  });
+
+  test('a saved false loads as off', () async {
+    store['update_check_enabled'] = 'false';
+    await UpdatePrefs.load();
+    expect(UpdatePrefs.enabled.value, isFalse);
+  });
 }

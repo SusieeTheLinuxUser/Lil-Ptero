@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -45,6 +46,11 @@ class PterodactylApiClient {
       return parse(json as Map<String, dynamic>);
     } on TypeError {
       throw ApiException('Invalid response from panel');
+    } on UnsupportedError {
+      // An out-of-range payload number (jsonDecode maps 1e999 to infinity)
+      // throws here from num.toInt(), not as a TypeError — same malformed
+      // payload, same clear error.
+      throw ApiException('Invalid response from panel');
     }
   }
 
@@ -59,6 +65,9 @@ class PterodactylApiClient {
     final http.Response response;
     try {
       response = await request().timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      // Timeouts must not leak transport or credential details.
+      throw ApiException('Panel request timed out. Try again.');
     } on FormatException {
       throw ApiException('Invalid panel URL');
     } catch (e) {
@@ -69,6 +78,9 @@ class PterodactylApiClient {
     }
     if (response.statusCode == 403) {
       throw ApiException('You do not have permission for this action', statusCode: 403);
+    }
+    if (response.statusCode == 429) {
+      throw ApiException('Panel is rate limiting requests. Please wait and try again.', statusCode: 429);
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException('Request failed (${response.statusCode})', statusCode: response.statusCode);

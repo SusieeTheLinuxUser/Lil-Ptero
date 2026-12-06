@@ -11,7 +11,12 @@ import '../widgets/resource_gauge.dart';
 class OverviewTab extends StatefulWidget {
   final Credentials credentials;
   final PteroServer server;
-  const OverviewTab({super.key, required this.credentials, required this.server});
+
+  /// Overrides the API client the tab polls, for widget tests (same role as
+  /// the console tab's).
+  final PterodactylApiClient? apiClient;
+  const OverviewTab(
+      {super.key, required this.credentials, required this.server, this.apiClient});
 
   @override
   State<OverviewTab> createState() => _OverviewTabState();
@@ -19,6 +24,9 @@ class OverviewTab extends StatefulWidget {
 
 class _OverviewTabState extends State<OverviewTab> {
   late final PterodactylApiClient _api;
+  // An injected apiClient is shared (ServerDetailScreen hands the same one to
+  // both tabs), so only a client created here may be closed in dispose.
+  late final bool _ownApiClient;
   Timer? _timer;
   ServerResources? _resources;
   String? _error;
@@ -28,7 +36,8 @@ class _OverviewTabState extends State<OverviewTab> {
   @override
   void initState() {
     super.initState();
-    _api = PterodactylApiClient(widget.credentials);
+    _ownApiClient = widget.apiClient == null;
+    _api = widget.apiClient ?? PterodactylApiClient(widget.credentials);
     _poll();
     _timer = Timer.periodic(const Duration(seconds: 4), (_) => _poll());
   }
@@ -36,7 +45,7 @@ class _OverviewTabState extends State<OverviewTab> {
   @override
   void dispose() {
     _timer?.cancel();
-    _api.close();
+    if (_ownApiClient) _api.close();
     super.dispose();
   }
 
@@ -97,9 +106,12 @@ class _OverviewTabState extends State<OverviewTab> {
             padding: const EdgeInsets.only(bottom: 16),
             child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ),
-        if (resources == null)
+        // No spinner next to an error: a server the panel refuses (e.g.
+        // suspended) would otherwise spin forever under the error text and
+        // look hung, when the poll underneath is what keeps retrying.
+        if (resources == null && _error == null)
           const Center(child: CircularProgressIndicator())
-        else ...[
+        else if (resources != null) ...[
           Chip(label: Text(resources.currentState.name.toUpperCase())),
           const SizedBox(height: 16),
           ResourceGauge(

@@ -13,14 +13,17 @@ void main() {
   const serviceEvents = EventChannel('id.flutter/background_service/android/event', JSONMethodCodec());
 
   late List<String> calls; // every plugin call, prefixed by channel
+  late Map<String, String> stored; // the "secure storage" contents
+
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
     FlutterBackgroundServiceAndroid.registerWith();
     calls = [];
+    stored = {};
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = call.arguments as Map?;
       calls.add(call.method == 'write' ? 'storage.write:${args?['key']}=${args?['value']}' : 'storage.${call.method}');
-      return null;
+      return call.method == 'read' ? stored[args?['key']] : null;
     });
     messenger.setMockMethodCallHandler(service, (call) async {
       calls.add('service.${call.method}');
@@ -56,5 +59,20 @@ void main() {
     expect(await NotificationPrefs.setEnabled(true), isTrue);
     expect(NotificationPrefs.enabled.value, isTrue);
     expect(calls, containsAllInOrder(['storage.write:notifications_enabled=true', 'service.configure', 'service.start']));
+  });
+
+  test('a saved true loads as on and starts the service', () async {
+    stored['notifications_enabled'] = 'true';
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(calls, containsAllInOrder(['service.configure', 'service.start']));
+  });
+
+  test('a junk saved value loads as off and starts nothing', () async {
+    // e.g. written by a different app version — anything but exactly 'true'.
+    stored['notifications_enabled'] = 'maybe';
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(calls.where((c) => c.startsWith('service.start')), isEmpty);
   });
 }

@@ -145,7 +145,9 @@ class ConsoleSocket {
         ..set(HttpHeaders.upgradeHeader, 'websocket')
         ..set('Sec-WebSocket-Key', nonce)
         ..set('Sec-WebSocket-Version', '13')
-        ..set('Origin', apiClient.credentials.panelUrl);
+        // Wings compares Origin to its panel URL as an exact string, as a browser
+        // sends it: scheme and lowercase host only, no path.
+        ..set('Origin', Uri.parse(apiClient.credentials.panelUrl).origin);
       final response = await request.close().timeout(timeout);
       final expected = base64Encode(sha1.convert(utf8.encode('$nonce'
           '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')).bytes);
@@ -213,11 +215,16 @@ class ConsoleSocket {
   }
 
   Future<void> _refreshToken() async {
+    final socket = _socket;
     try {
       final details = await apiClient.getWebsocketDetails(serverIdentifier);
-      if (_disposed || state == ConsoleConnectionState.disconnected) return;
+      // The connection this refresh belonged to can drop and be replaced
+      // while the lookup is in flight; a stale answer must neither re-auth
+      // nor close the current one.
+      if (_disposed || socket == null || socket != _socket) return;
       _sendAuth(details.token);
     } catch (e) {
+      if (_disposed || socket == null || socket != _socket) return;
       if (_isAuthError(e)) _authRejected = true;
       _handleClosed();
     }

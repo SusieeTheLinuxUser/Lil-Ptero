@@ -26,6 +26,9 @@ class ConsoleTab extends StatefulWidget {
 
 class _ConsoleTabState extends State<ConsoleTab> {
   late final PterodactylApiClient _api;
+  // An injected apiClient is shared (ServerDetailScreen hands the same one to
+  // both tabs), so only a client created here may be closed in dispose.
+  late final bool _ownApiClient;
   ConsoleSocket? _socket;
   StreamSubscription<ConsoleEvent>? _subscription;
   Timer? _retryCountdown; // ticks the banner's "Reconnecting in Ns" down once per second
@@ -40,6 +43,7 @@ class _ConsoleTabState extends State<ConsoleTab> {
   @override
   void initState() {
     super.initState();
+    _ownApiClient = widget.apiClient == null;
     _api = widget.apiClient ?? PterodactylApiClient(widget.credentials);
     widget.tabController.addListener(_onTabChanged);
     if (widget.tabController.index == 1) _connect();
@@ -53,7 +57,7 @@ class _ConsoleTabState extends State<ConsoleTab> {
     _socket?.dispose();
     _commandController.dispose();
     _scrollController.dispose();
-    _api.close();
+    if (_ownApiClient) _api.close();
     super.dispose();
   }
 
@@ -205,14 +209,24 @@ class _ConsoleTabState extends State<ConsoleTab> {
           child: Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _commandController,
-                  decoration: const InputDecoration(hintText: 'Enter command', border: OutlineInputBorder()),
-                  enabled: _connected,
-                  onSubmitted: (_) => _send(),
+                // labelText would float a visual label; this gives TalkBack a
+                // name without changing the look. The hint stays for sighted
+                // users.
+                child: Semantics(
+                  label: 'Console command',
+                  child: TextField(
+                    controller: _commandController,
+                    decoration: const InputDecoration(hintText: 'Enter command', border: OutlineInputBorder()),
+                    enabled: _connected,
+                    onSubmitted: (_) => _send(),
+                  ),
                 ),
               ),
-              IconButton(icon: const Icon(Icons.send), onPressed: _connected ? _send : null),
+              IconButton(
+                icon: const Icon(Icons.send),
+                tooltip: 'Send command',
+                onPressed: _connected ? _send : null,
+              ),
             ],
           ),
         ),

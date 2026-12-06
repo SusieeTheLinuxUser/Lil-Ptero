@@ -8,7 +8,11 @@ import 'settings_screen.dart';
 
 class ServerListScreen extends StatefulWidget {
   final Credentials credentials;
-  const ServerListScreen({super.key, required this.credentials});
+
+  /// Overrides the API client the screen polls, for widget tests (same role
+  /// as the console tab's apiClient).
+  final PterodactylApiClient? apiClient;
+  const ServerListScreen({super.key, required this.credentials, this.apiClient});
 
   @override
   State<ServerListScreen> createState() => _ServerListScreenState();
@@ -17,12 +21,17 @@ class ServerListScreen extends StatefulWidget {
 class _ServerListScreenState extends State<ServerListScreen> {
   late final PterodactylApiClient _client;
   late Future<List<PteroServer>> _future;
+  // True once any load succeeded: from then on a failed refresh keeps the list.
+  var _loaded = false;
+  // Bumped by every refresh, so a slower older request can't overwrite a newer result.
+  var _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    _client = PterodactylApiClient(widget.credentials);
+    _client = widget.apiClient ?? PterodactylApiClient(widget.credentials);
     _future = _client.listServers();
+    _future.then<void>((_) => _loaded = true, onError: (Object _) {});
   }
 
   @override
@@ -32,11 +41,36 @@ class _ServerListScreenState extends State<ServerListScreen> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _future = _client.listServers());
+    final request = _client.listServers();
+    final generation = ++_generation;
+    final hadList = _loaded;
+    // Nothing loaded yet (first load failed): show the spinner and the new
+    // result as before, so Retry visibly does something. The closure must be a
+    // block: a Future returned from setState triggers a framework assertion.
+    if (!hadList) {
+      setState(() {
+        _future = request;
+      });
+    }
     try {
-      await _future;
-    } catch (_) {
-      // FutureBuilder already renders the error; don't rethrow into onRefresh.
+      final servers = await request;
+      if (!mounted || generation != _generation) return;
+      // Hand the loaded list to the FutureBuilder as a completed future, so a
+      // later failure can't blank it: with a list on screen, _future is only
+      // replaced on success.
+      setState(() {
+        _future = Future.value(servers);
+        _loaded = true;
+      });
+    } catch (e) {
+      // Without a list the FutureBuilder already renders the error. With one,
+      // keep it on screen and announce the failure instead. Don't rethrow into
+      // onRefresh.
+      if (!mounted || !hadList || generation != _generation) return;
+      final why = e is ApiException ? ' (${e.message})' : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Couldn't refresh your servers$why. Please try again.")),
+      );
     }
   }
 
@@ -48,6 +82,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.settings),
+            tooltip: 'Settings',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => SettingsScreen(credentials: widget.credentials)),
             ),
@@ -65,17 +100,32 @@ class _ServerListScreenState extends State<ServerListScreen> {
             if (snapshot.hasError) {
               final message =
                   snapshot.error is ApiException ? (snapshot.error as ApiException).message : 'Something went wrong';
+              // Always scrollable: a short list can't be dragged on Android,
+              // which would make pull to refresh — and the retry — dead.
               return ListView(
-                children: [const SizedBox(height: 80), Center(child: Text(message))],
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  const SizedBox(height: 80),
+                  Center(child: Text(message)),
+                  const SizedBox(height: 16),
+                  Center(
+                    child: TextButton(
+                      onPressed: _refresh,
+                      child: const Text('Retry'),
+                    ),
+                  ),
+                ],
               );
             }
             final servers = snapshot.data!;
             if (servers.isEmpty) {
               return ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 children: const [SizedBox(height: 80), Center(child: Text('No servers found'))],
               );
             }
             return ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
               itemCount: servers.length,
               itemBuilder: (context, index) {
                 final server = servers[index];
