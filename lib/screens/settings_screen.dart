@@ -21,7 +21,9 @@ class SettingsScreen extends StatelessWidget {
     // Stop the background watcher first so it doesn't keep running (and
     // look alive) with no credentials left to poll with.
     try {
-      await NotificationPrefs.setEnabled(false);
+      // Not setEnabled(false): the shutdown path must never restore the old
+      // opt-in, or the next launch would start the watcher with no credentials.
+      await NotificationPrefs.disableForDisconnect();
     } catch (_) {} // disconnecting must still happen even if this fails
     try {
       await Credentials.clear();
@@ -29,6 +31,9 @@ class SettingsScreen extends StatelessWidget {
       try {
         await Credentials.reset();
       } catch (_) {
+        // Both removal attempts failed: the user is still logged in, so
+        // unlatch the shutdown — opt-ins must be accepted again.
+        NotificationPrefs.newSession();
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("Couldn't remove your saved login. Please try again.")),
@@ -42,6 +47,10 @@ class SettingsScreen extends StatelessWidget {
       (route) => false,
     );
   }
+
+  void _showSaveFailed(BuildContext context) => ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Couldn't save that setting. Please try again.")),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -69,7 +78,13 @@ class SettingsScreen extends StatelessWidget {
                       _AccentSwatch(
                         preset: preset,
                         selected: preset == selected,
-                        onTap: () => ThemePrefs.setAccent(preset),
+                        onTap: () async {
+                          try {
+                            await ThemePrefs.setAccent(preset);
+                          } catch (_) {
+                            if (context.mounted) _showSaveFailed(context);
+                          }
+                        },
                       ),
                   ],
                 );
@@ -89,7 +104,18 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     value: enabled,
                     onChanged: (value) async {
-                      if (await NotificationPrefs.setEnabled(value) || !context.mounted) return;
+                      final bool allowed;
+                      try {
+                        allowed = await NotificationPrefs.setEnabled(value);
+                      } catch (_) {
+                        if (context.mounted) _showSaveFailed(context);
+                        return;
+                      }
+                      if (allowed || !context.mounted) return;
+                      // A disconnect is removing the login, so the watcher
+                      // can't change now — that's not a permission problem,
+                      // so don't show the permission instruction.
+                      if (NotificationPrefs.shutdownInProgress) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text('Allow notifications for Pterodactyl Mobile in Android settings first.'),
@@ -115,7 +141,13 @@ class SettingsScreen extends StatelessWidget {
               title: const Text('Check for updates'),
               subtitle: const Text('Once a day on start, shows a banner when a newer version is out'),
               value: enabled,
-              onChanged: UpdatePrefs.setEnabled,
+              onChanged: (value) async {
+                try {
+                  await UpdatePrefs.setEnabled(value);
+                } catch (_) {
+                  if (context.mounted) _showSaveFailed(context);
+                }
+              },
             ),
           ),
           const Divider(),

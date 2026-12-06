@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -14,19 +16,42 @@ void main() {
 
   late List<String> calls; // every plugin call, prefixed by channel
   late Map<String, String> stored; // the "secure storage" contents
+  late List<Completer<void>> startGates; // when non-empty, each start() awaits the next gate
+  late List<Completer<void>> configureGates; // same for configure()
+  var failWrites = false; // simulate a failing secure-storage write
+  var failConfigure = false; // simulate the background service rejecting configure()
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
     FlutterBackgroundServiceAndroid.registerWith();
     calls = [];
     stored = {};
+    startGates = [];
+    configureGates = [];
+    failWrites = false;
+    failConfigure = false;
+    NotificationPrefs.resetQueue();
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = call.arguments as Map?;
       calls.add(call.method == 'write' ? 'storage.write:${args?['key']}=${args?['value']}' : 'storage.${call.method}');
+      if (call.method == 'write') {
+        if (failWrites) throw PlatformException(code: 'test_write_failure');
+        stored[args?['key'] as String] = args?['value'] as String;
+        return null;
+      }
+      if (call.method == 'delete') {
+        stored.remove(args?['key']);
+        return null;
+      }
       return call.method == 'read' ? stored[args?['key']] : null;
     });
     messenger.setMockMethodCallHandler(service, (call) async {
       calls.add('service.${call.method}');
+      if (call.method == 'configure') {
+        if (failConfigure) throw PlatformException(code: 'test_configure_failure');
+        if (configureGates.isNotEmpty) await configureGates.removeAt(0).future;
+      }
+      if (call.method == 'start' && startGates.isNotEmpty) await startGates.removeAt(0).future;
       return call.method == 'isServiceRunning' ? false : true;
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
@@ -46,11 +71,19 @@ void main() {
     });
   }
 
+  Future<void> flush() async {
+    for (var i = 0; i < 100; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
   test('turning the monitor on with notifications denied stays off and saves nothing', () async {
     permission(granted: false);
     expect(await NotificationPrefs.setEnabled(true), isFalse);
     expect(calls, contains('notifications.requestNotificationsPermission'));
     expect(NotificationPrefs.enabled.value, isFalse);
+    // A permission denial is distinguishable from a shutdown rejection.
+    expect(NotificationPrefs.shutdownInProgress, isFalse);
     expect(calls.where((c) => !c.startsWith('notifications.')), isEmpty);
   });
 
@@ -74,5 +107,137 @@ void main() {
     await NotificationPrefs.load();
     expect(NotificationPrefs.enabled.value, isFalse);
     expect(calls.where((c) => c.startsWith('service.start')), isEmpty);
+  });
+
+  test('a failed storage write keeps the monitor off, restores the old value and rethrows', () async {
+    permission(granted: true);
+    failWrites = true;
+    await expectLater(NotificationPrefs.setEnabled(true), throwsA(isA<PlatformException>()));
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(
+      calls,
+      containsAllInOrder([
+        'storage.write:notifications_enabled=true',
+        'storage.write:notifications_enabled=false', // best-effort restore of the previous value
+        'service.configure', // best-effort restore of the boot config
+      ]),
+    );
+    expect(calls.where((c) => c == 'service.start'), isEmpty);
+  });
+
+  test('a failed service configure keeps the monitor off, restores the saved value and rethrows',
+      () async {
+    permission(granted: true);
+    failConfigure = true;
+    await expectLater(NotificationPrefs.setEnabled(true), throwsA(isA<PlatformException>()));
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(
+      calls,
+      containsAllInOrder([
+        'storage.write:notifications_enabled=true',
+        'service.configure',
+        'storage.write:notifications_enabled=false', // best-effort restore of the previous value
+        'service.configure',
+      ]),
+    );
+    expect(calls.where((c) => c == 'service.start'), isEmpty);
+  });
+
+  test('overlapping enable requests are serialized: a failed first request cannot roll back the second',
+      () async {
+    permission(granted: true);
+    final gate = Completer<void>();
+    startGates.add(gate); // the first request's start() hangs on this gate
+    startGates.add(Completer<void>()..complete()); // the second request's start() succeeds immediately
+    final first = NotificationPrefs.setEnabled(true);
+    final second = NotificationPrefs.setEnabled(true);
+    await flush(); // let the first request reach its start call
+    gate.completeError(PlatformException(code: 'test_start_failure'));
+    await expectLater(first, throwsA(isA<PlatformException>()));
+    expect(await second, isTrue);
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(stored['notifications_enabled'], 'true'); // not rolled back to false by the failed first request
+  });
+
+  test('the disconnect shutdown keeps the disabled choice even when configure fails', () async {
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    failConfigure = true;
+    await NotificationPrefs.disableForDisconnect(); // must not throw
+    expect(stored['notifications_enabled'], 'false'); // not restored to true
+    expect(NotificationPrefs.enabled.value, isFalse);
+  });
+
+  test('the disconnect shutdown deletes the key when the write fails', () async {
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    failWrites = true;
+    await NotificationPrefs.disableForDisconnect(); // must not throw
+    expect(stored.containsKey('notifications_enabled'), isFalse); // absent reads as disabled in load()
+    expect(NotificationPrefs.enabled.value, isFalse);
+  });
+
+  test('a disconnect queued behind an in-flight opt-in runs only after it settles', () async {
+    permission(granted: true);
+    final gate = Completer<void>();
+    startGates.add(gate); // the opt-in's start() hangs on this gate
+    final enable = NotificationPrefs.setEnabled(true);
+    await flush();
+    final disconnect = NotificationPrefs.disableForDisconnect();
+    await flush();
+    // The shutdown must not have written 'false' while the opt-in is in flight.
+    expect(stored['notifications_enabled'], 'true');
+    gate.complete();
+    expect(await enable, isTrue);
+    await disconnect;
+    expect(stored['notifications_enabled'], 'false');
+    expect(NotificationPrefs.enabled.value, isFalse);
+  });
+
+  test('an opt-in queued behind a disconnect shutdown is rejected', () async {
+    permission(granted: true);
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    final disconnect = NotificationPrefs.disableForDisconnect();
+    final optIn = NotificationPrefs.setEnabled(true); // e.g. tapped while disconnect is awaiting
+    await disconnect;
+    expect(await optIn, isFalse);
+    // The rejection is a shutdown, not a permission denial.
+    expect(NotificationPrefs.shutdownInProgress, isTrue);
+    expect(stored['notifications_enabled'], 'false');
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(calls.where((c) => c == 'service.start'), isEmpty);
+  });
+
+  test('a queued disconnect writes false after a failed in-flight disable rolls back', () async {
+    permission(granted: true);
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    // The in-flight disable hangs in configure; when it fails, its rollback
+    // writes the previous 'true' again. The disconnect is queued behind it.
+    final gate = Completer<void>();
+    configureGates.add(gate);
+    final disable = NotificationPrefs.setEnabled(false);
+    await flush();
+    final disconnect = NotificationPrefs.disableForDisconnect();
+    gate.completeError(PlatformException(code: 'test_configure_failure'));
+    await expectLater(disable, throwsA(isA<PlatformException>()));
+    await disconnect;
+    // The shutdown must be the last write, after the rollback's 'true'.
+    final writes = calls.where((c) => c.startsWith('storage.write:notifications_enabled')).toList();
+    expect(writes, containsAllInOrder(['storage.write:notifications_enabled=true']));
+    expect(writes.last, 'storage.write:notifications_enabled=false');
+    expect(stored['notifications_enabled'], 'false');
+    expect(NotificationPrefs.enabled.value, isFalse);
+  });
+
+  test('a new session accepts opt-ins again after a disconnect shutdown', () async {
+    permission(granted: true);
+    await NotificationPrefs.disableForDisconnect();
+    expect(await NotificationPrefs.setEnabled(true), isFalse); // still the disconnected session
+    NotificationPrefs.newSession(); // a fresh login
+    expect(await NotificationPrefs.setEnabled(true), isTrue);
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(stored['notifications_enabled'], 'true');
   });
 }

@@ -31,7 +31,8 @@ class ThemePrefs {
   }
 
   static Future<void> setAccent(AccentPreset preset) async {
-    accent.value = preset;
+    // Save first: if the write throws, the notifier keeps the old accent.
     await _storage.write(key: _accentKey, value: preset.name);
+    accent.value = preset;
   }
 }

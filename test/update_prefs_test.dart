@@ -14,10 +14,12 @@ void main() {
 
   late Map<String, String> store; // the "secure storage" contents
   late List<String> requests; // every HTTP request that was actually made
+  var failWrites = false; // simulate a failing secure-storage write
 
   setUp(() {
     store = {};
     requests = [];
+    failWrites = false;
     UpdatePrefs.enabled.value = true;
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = (call.arguments as Map?)?.cast<String, dynamic>();
@@ -26,6 +28,7 @@ void main() {
         case 'read':
           return key == null ? null : store[key];
         case 'write':
+          if (failWrites) throw PlatformException(code: 'test_write_failure');
           final value = args?['value'] as String?;
           if (key != null && value != null) store[key] = value;
           return null;
@@ -133,5 +136,12 @@ void main() {
     store['update_check_enabled'] = 'false';
     await UpdatePrefs.load();
     expect(UpdatePrefs.enabled.value, isFalse);
+  });
+
+  test('setEnabled keeps the old value when the write fails', () async {
+    failWrites = true;
+    await expectLater(UpdatePrefs.setEnabled(false), throwsA(isA<PlatformException>()));
+    expect(UpdatePrefs.enabled.value, isTrue);
+    expect(store.containsKey('update_check_enabled'), isFalse);
   });
 }

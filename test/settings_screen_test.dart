@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -24,6 +26,10 @@ void main() {
   late List<String> serviceCalls; // every background-service plugin call
   var serviceRunning = false; // what the service channel reports
   var notificationsGranted = true; // the answer to requestNotificationsPermission
+  var failStorageWrites = false; // simulate a failing secure-storage write
+  var failStorageDeletes = false; // simulate credential removal failing
+  var failConfigure = false; // simulate the background service rejecting configure()
+  Completer<void>? deleteGate; // when set, delete/deleteAll hang until it completes
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -32,8 +38,13 @@ void main() {
     serviceCalls = [];
     serviceRunning = false;
     notificationsGranted = true;
+    failStorageWrites = false;
+    failStorageDeletes = false;
+    failConfigure = false;
+    deleteGate = null;
     ThemePrefs.accent.value = AccentPreset.green;
     NotificationPrefs.enabled.value = false;
+    NotificationPrefs.resetQueue();
     UpdatePrefs.enabled.value = true;
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = (call.arguments as Map?)?.cast<String, dynamic>();
@@ -42,13 +53,18 @@ void main() {
         case 'read':
           return key == null ? null : store[key];
         case 'write':
+          if (failStorageWrites) throw PlatformException(code: 'test_write_failure');
           final value = args?['value'] as String?;
           if (key != null && value != null) store[key] = value;
           return null;
         case 'delete':
+          if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
+          if (deleteGate != null) await deleteGate!.future;
           store.remove(key);
           return null;
         case 'deleteAll':
+          if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
+          if (deleteGate != null) await deleteGate!.future;
           store.clear();
           return null;
         default:
@@ -60,6 +76,9 @@ void main() {
       switch (call.method) {
         case 'isServiceRunning':
           return serviceRunning;
+        case 'configure':
+          if (failConfigure) throw PlatformException(code: 'test_configure_failure');
+          return true;
         case 'start':
           serviceRunning = true;
           return true;
@@ -175,6 +194,50 @@ void main() {
     expect(find.text('Disable battery optimization'), findsNothing);
   });
 
+  testWidgets('a failed save keeps the update switch on, stores nothing and shows a SnackBar',
+      (tester) async {
+    failStorageWrites = true;
+    await pumpSettings(tester);
+
+    await tester.tap(find.text('Check for updates'));
+    await tester.pumpAndSettle();
+
+    expect(UpdatePrefs.enabled.value, isTrue);
+    expect(store.containsKey('update_check_enabled'), isFalse);
+    final tile = find.ancestor(of: find.text('Check for updates'), matching: find.byType(SwitchListTile));
+    expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+    expect(find.text("Couldn't save that setting. Please try again."), findsOneWidget);
+  });
+
+  testWidgets('a failed save keeps the watcher switch off, stores nothing and shows a SnackBar',
+      (tester) async {
+    failStorageWrites = true;
+    await pumpSettings(tester);
+
+    await tester.tap(find.text('Server status notifications'));
+    await tester.pumpAndSettle();
+
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(store.containsKey('notifications_enabled'), isFalse);
+    final tile =
+        find.ancestor(of: find.text('Server status notifications'), matching: find.byType(SwitchListTile));
+    expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+    expect(find.text("Couldn't save that setting. Please try again."), findsOneWidget);
+    expect(find.text('Disable battery optimization'), findsNothing);
+  });
+
+  testWidgets('a failed accent save keeps the old accent and shows a SnackBar', (tester) async {
+    failStorageWrites = true;
+    await pumpSettings(tester);
+
+    await tester.tap(find.text('Purple'));
+    await tester.pumpAndSettle();
+
+    expect(ThemePrefs.accent.value, AccentPreset.green);
+    expect(store.containsKey('accent_preset'), isFalse);
+    expect(find.text("Couldn't save that setting. Please try again."), findsOneWidget);
+  });
+
   testWidgets('disconnect clears the login and lands back on setup', (tester) async {
     NotificationPrefs.enabled.value = true;
     store['panel_url'] = 'https://panel.example.com';
@@ -191,5 +254,85 @@ void main() {
     expect(store['api_key'], isNull);
     expect(store['notifications_enabled'], 'false');
     expect(find.text('Connect to Pterodactyl'), findsOneWidget); // the setup app bar
+  });
+
+  testWidgets('disconnect keeps the watcher disabled even when stopping the service fails', (tester) async {
+    NotificationPrefs.enabled.value = true;
+    store['notifications_enabled'] = 'true';
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    failConfigure = true;
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // A restored 'true' would start the watcher logged-out on the next launch.
+    expect(store['notifications_enabled'], 'false');
+    expect(store['panel_url'], isNull);
+    expect(store['api_key'], isNull);
+    expect(find.text('Connect to Pterodactyl'), findsOneWidget);
+  });
+
+  testWidgets('a disconnect that fails to remove the login keeps opt-ins allowed', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    failStorageDeletes = true; // both Credentials.clear() and Credentials.reset() fail
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // Still logged in, on the settings screen, with the removal error shown.
+    expect(store['panel_url'], isNotNull);
+    expect(find.text("Couldn't remove your saved login. Please try again."), findsOneWidget);
+
+    // The shutdown must be unlatched: turning the watcher on works again.
+    await tester.dragUntilVisible(find.text('Server status notifications'), find.byType(ListView).first,
+        const Offset(0, 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server status notifications'));
+    await tester.pumpAndSettle();
+
+    expect(store['notifications_enabled'], 'true');
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(serviceCalls, contains('start'));
+  });
+
+  testWidgets('a watcher toggle during disconnect shows no permission hint', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    final gate = Completer<void>();
+    deleteGate = gate; // credential removal hangs, so Settings stays mounted
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect to Pterodactyl'), findsNothing); // still on Settings
+
+    await tester.dragUntilVisible(find.text('Server status notifications'), find.byType(ListView).first,
+        const Offset(0, 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server status notifications'));
+    await tester.pumpAndSettle();
+
+    // Rejected because of the shutdown — not reported as a permission denial.
+    expect(
+        find.text('Allow notifications for Pterodactyl Mobile in Android settings first.'), findsNothing);
+    expect(store['notifications_enabled'], isNot('true'));
+    expect(NotificationPrefs.enabled.value, isFalse);
+
+    gate.complete(); // let the credential removal finish
+    await tester.pumpAndSettle();
+    expect(find.text('Connect to Pterodactyl'), findsOneWidget);
   });
 }
