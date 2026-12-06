@@ -1,5 +1,13 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:pterodactyl_mobile/api_client.dart';
 import 'package:pterodactyl_mobile/background_monitor.dart';
+import 'package:pterodactyl_mobile/credentials.dart';
 import 'package:pterodactyl_mobile/models.dart';
 
 void main() {
@@ -29,5 +37,134 @@ void main() {
     final currentStates = <String, String>{};
     carryForwardPreviousState(currentStates, <String, String>{}, 'a');
     expect(currentStates, isEmpty);
+  });
+
+  group('pollOnce', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const storage = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    const notifications = MethodChannel('dexterous.com/flutter/local_notifications');
+
+    const credentials = Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only');
+    late Map<String, String> stored;
+    late List<String> shown; // notification titles passed to show()
+    var failShow = false;
+
+    String serversBody(List<String> ids) => jsonEncode({
+          'data': [for (final id in ids) {'attributes': {'identifier': id, 'name': 'Server $id'}}],
+          'meta': {
+            'pagination': {'current_page': 1, 'total_pages': 1}
+          },
+        });
+
+    String resourcesBody(String state) => jsonEncode({
+          'attributes': {
+            'current_state': state,
+            'resources': {
+              'memory_bytes': 0,
+              'cpu_absolute': 0,
+              'disk_bytes': 0,
+              'network_rx_bytes': 0,
+              'network_tx_bytes': 0,
+              'uptime': 0,
+            },
+          },
+        });
+
+    setUp(() {
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      stored = {'panel_url': credentials.panelUrl, 'api_key': credentials.apiKey};
+      shown = [];
+      failShow = false;
+      messenger.setMockMethodCallHandler(storage, (call) async {
+        final args = call.arguments as Map?;
+        switch (call.method) {
+          case 'write':
+            stored[args?['key'] as String] = args?['value'] as String;
+            return null;
+          case 'delete':
+            stored.remove(args?['key']);
+            return null;
+          case 'read':
+            return stored[args?['key']];
+          default:
+            return null;
+        }
+      });
+      messenger.setMockMethodCallHandler(notifications, (call) async {
+        if (call.method == 'show') {
+          if (failShow) throw PlatformException(code: 'test_show_failure');
+          shown.add((call.arguments as Map)['title'] as String);
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(storage, null);
+        messenger.setMockMethodCallHandler(notifications, null);
+      });
+    });
+
+    PterodactylApiClient apiFor(Map<String, String> states, List<String> polled) {
+      return PterodactylApiClient(credentials, client: MockClient((request) async {
+        if (request.url.path == '/api/client') return http.Response(serversBody(states.keys.toList()), 200);
+        final segments = request.url.pathSegments; // .../servers/<id>/resources
+        final id = segments[segments.length - 2];
+        polled.add(id);
+        return http.Response(resourcesBody(states[id] ?? 'running'), 200);
+      }));
+    }
+
+    test('a failed alert still polls every server and writes the baseline', () async {
+      // b went offline since the last tick; the notification post fails.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running', 'b': 'running', 'c': 'running'});
+      failShow = true;
+      final polled = <String>[];
+      final api = apiFor({'a': 'running', 'b': 'offline', 'c': 'running'}, polled);
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api);
+
+      expect(polled, containsAll(['a', 'b', 'c']), reason: 'a failed alert must not skip the remaining servers');
+      final written = jsonDecode(stored['background_monitor_last_states']!) as Map;
+      expect(written['b'], 'offline',
+          reason: 'the baseline write must happen so the same stop does not alert again next tick');
+    });
+
+    test('a fresh stop posts one notification for that server', () async {
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running', 'b': 'running'});
+      final polled = <String>[];
+      final api = apiFor({'a': 'running', 'b': 'offline'}, polled);
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api);
+
+      expect(shown, ['Server b']);
+      final written = jsonDecode(stored['background_monitor_last_states']!) as Map;
+      expect(written['b'], 'offline');
+    });
+
+    test('no credentials throws so the persistent notification says Check failed', () async {
+      stored.remove('panel_url');
+      stored.remove('api_key');
+      final api = apiFor({'a': 'running'}, <String>[]);
+      addTearDown(api.close);
+
+      await expectLater(
+        BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api),
+        throwsA(isA<StateError>()),
+      );
+    });
+  });
+
+  group('postStatus', () {
+    test('passes the status through to the poster', () async {
+      String? seen;
+      await postStatus((status) async => seen = status, 'Last checked 12:00');
+      expect(seen, 'Last checked 12:00');
+    });
+
+    test('a rejected notification post is swallowed', () async {
+      await postStatus((status) async => throw PlatformException(code: 'test_post_failure'), 'Check failed 12:00');
+    });
   });
 }
