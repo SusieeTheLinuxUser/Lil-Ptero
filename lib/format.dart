@@ -7,10 +7,32 @@ String normalizePanelUrl(String raw) {
     RegExp(r'^(https?):/+(?!/)', caseSensitive: false),
     (match) => '${match.group(1)!}://',
   );
+  // A link pasted from a browser can carry a query or a fragment. Strip it
+  // before scheme detection, so a '://' inside it can't masquerade as a
+  // scheme ('panel.example.com?next=https://other' is a scheme-less host),
+  // and so the API path can't end up inside the query ('https://host?x' +
+  // '/api/client' parses as one query, hitting the panel root).
+  final queryOrFragment = url.indexOf(RegExp(r'[?#]'));
+  if (queryOrFragment >= 0) url = url.substring(0, queryOrFragment);
   if (!url.contains('://')) {
     // Plain host, or protocol-relative ("//host") — strip any leading slashes
     // so the prefix can't end up with an empty host.
     url = 'https://${url.replaceFirst(RegExp(r'^/+'), '')}';
+  }
+  // Userinfo in the authority: the panel is authenticated with the API key
+  // header, so a user:pass@ part is a paste mistake — and it would end up in
+  // error messages that echo the request URL. Drop everything up to the
+  // last '@'.
+  final schemeEnd = url.indexOf('://');
+  if (schemeEnd >= 0) {
+    final authorityStart = schemeEnd + 3;
+    final pathStart = url.indexOf('/', authorityStart);
+    final authorityEnd = pathStart < 0 ? url.length : pathStart;
+    var authority = url.substring(authorityStart, authorityEnd);
+    if (authority.contains('@')) {
+      authority = authority.substring(authority.lastIndexOf('@') + 1);
+    }
+    url = url.substring(0, authorityStart) + authority + url.substring(authorityEnd);
   }
   url = url.replaceFirst(RegExp(r'/+$'), '');
   return url;

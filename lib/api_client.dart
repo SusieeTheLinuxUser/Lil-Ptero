@@ -70,8 +70,10 @@ class PterodactylApiClient {
       throw ApiException('Panel request timed out. Try again.');
     } on FormatException {
       throw ApiException('Invalid panel URL');
-    } catch (e) {
-      throw ApiException('Could not reach panel: $e');
+    } catch (_) {
+      // No exception details: transport errors echo the full request URL, and
+      // error messages are shown on screen.
+      throw ApiException('Could not reach panel. Check your connection and try again.');
     }
     if (response.statusCode == 401) {
       throw ApiException('Invalid API key', statusCode: 401);
