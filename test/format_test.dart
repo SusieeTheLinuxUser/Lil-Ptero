@@ -69,5 +69,24 @@ void main() {
     test('trims surrounding whitespace', () {
       expect(normalizePanelUrl('  panel.example.com  '), 'https://panel.example.com');
     });
+    test('strips a query string pasted from a browser link', () {
+      // Left in, '...?x' + '/api/client' would parse as one query and every
+      // request would go to the panel root.
+      expect(normalizePanelUrl('https://panel.example.com/?utm_source=forum'), 'https://panel.example.com');
+      expect(normalizePanelUrl('panel.example.com?tab=servers'), 'https://panel.example.com');
+    });
+    test('strips a fragment', () {
+      expect(normalizePanelUrl('https://panel.example.com/#/login'), 'https://panel.example.com');
+    });
+    test('keeps the path while dropping query and fragment', () {
+      expect(normalizePanelUrl('https://panel.example.com/ptero?x=1#y'), 'https://panel.example.com/ptero');
+    });
+    test('drops userinfo from the authority', () {
+      expect(normalizePanelUrl('https://alice:s3cret@panel.example.com'), 'https://panel.example.com');
+      expect(normalizePanelUrl('https://u:p@ss@panel.example.com:8443/p/'), 'https://panel.example.com:8443/p');
+    });
+    test('keeps port and IPv6 host while stripping the query', () {
+      expect(normalizePanelUrl('https://[::1]:8080/x?y'), 'https://[::1]:8080/x');
+    });
   });
 }

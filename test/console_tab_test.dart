@@ -239,10 +239,12 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink()); // disposes the tab
     // The owned client is closed: a further request fails before any network
-    // I/O with the http package's "already closed" error.
+    // I/O (the http package's "already closed" StateError), which surfaces as
+    // the generic unreachable-panel message — not as an HTTP status.
     await expectLater(
       api!.listServers(),
-      throwsA(isA<ApiException>().having((e) => e.message, 'message', contains('already closed'))),
+      throwsA(isA<ApiException>().having(
+          (e) => e.message, 'message', 'Could not reach panel. Check your connection and try again.')),
     );
   });
 }

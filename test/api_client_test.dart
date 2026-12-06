@@ -141,6 +141,33 @@ void main() {
     );
   });
 
+  test('a transport error message does not echo the request URL or credentials', () async {
+    // http.ClientException's toString includes the full request URI, which
+    // can carry userinfo from the panel URL — error messages are shown on
+    // screen, so they must stay generic.
+    final api = PterodactylApiClient(
+      credentials,
+      client: MockClient((_) async => throw http.ClientException(
+            'Failed host lookup',
+            Uri.parse('https://alice:s3cret@panel.example.com/api/client?page=1'),
+          )),
+    );
+    addTearDown(api.close);
+
+    Object? error;
+    try {
+      await api.listServers();
+    } catch (e) {
+      error = e;
+    }
+    expect(error, isA<ApiException>());
+    final message = (error as ApiException).message;
+    expect(message, 'Could not reach panel. Check your connection and try again.');
+    expect(message, isNot(contains('s3cret')));
+    expect(message, isNot(contains('panel.example.com')));
+    expect(message, isNot(contains(credentials.apiKey)));
+  });
+
   for (final body in ['<html>Login</html>', '', 'null', '[]', '{"data":[{}]}']) {
     test('invalid server list $body becomes a safe ApiException', () async {
       await expectLater(
