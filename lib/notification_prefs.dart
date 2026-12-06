@@ -27,6 +27,13 @@ class NotificationPrefs {
   /// session with no credentials.
   static bool _shutdown = false;
 
+  /// The persisted opt-in choice, tracked separately from [enabled] (the
+  /// service state): after a failed startup start, [enabled] is false while
+  /// storage still says 'true', and a later failed enable must roll back to
+  /// the saved choice, not to the service state — otherwise the saved
+  /// opt-in (and boot startup) would be lost for good.
+  static bool _savedEnabled = false;
+
   /// A successful login begins a new session: opt-ins are accepted again.
   static void newSession() => _shutdown = false;
 
@@ -42,15 +49,29 @@ class NotificationPrefs {
   static void resetQueue() {
     _pending = null;
     _shutdown = false;
+    _savedEnabled = false;
   }
 
   static Future<void> load() async {
     _shutdown = false; // an app start is a new session
     final saved = await _storage.read(key: _enabledKey);
-    enabled.value = saved == 'true';
+    final savedOn = saved == 'true';
+    _savedEnabled = savedOn;
 
-    await BackgroundMonitor.configure(autoStartOnBoot: enabled.value);
-    if (enabled.value) await BackgroundMonitor.start();
+    await BackgroundMonitor.configure(autoStartOnBoot: savedOn);
+    if (savedOn) {
+      try {
+        await BackgroundMonitor.start();
+        // Flip only once the service actually runs: the switch must not show
+        // on while the watcher is dead. The saved opt-in stays, so the next
+        // launch retries the start.
+        enabled.value = true;
+      } catch (_) {
+        enabled.value = false;
+      }
+    } else {
+      enabled.value = false;
+    }
   }
 
   /// Returns false (and stays off) when turning on is refused because the
@@ -74,7 +95,7 @@ class NotificationPrefs {
     // Ask only when the user opts in, not on every launch. null = Android 12
     // or older, where there's no runtime permission.
     if (value && await _requestPermission() == false) return false;
-    final previous = enabled.value;
+    final saved = _savedEnabled;
     try {
       await _storage.write(key: _enabledKey, value: value.toString());
       await BackgroundMonitor.configure(autoStartOnBoot: value);
@@ -87,13 +108,14 @@ class NotificationPrefs {
       // Best-effort restore of the saved choice and the boot config; each
       // failure is ignored, the original error is what propagates.
       try {
-        await _storage.write(key: _enabledKey, value: previous.toString());
+        await _storage.write(key: _enabledKey, value: saved.toString());
       } catch (_) {}
       try {
-        await BackgroundMonitor.configure(autoStartOnBoot: previous);
+        await BackgroundMonitor.configure(autoStartOnBoot: saved);
       } catch (_) {}
       rethrow;
     }
+    _savedEnabled = value;
     enabled.value = value;
     return true;
   }
@@ -121,6 +143,7 @@ class NotificationPrefs {
         await _storage.delete(key: _enabledKey); // absent reads as disabled in load()
       } catch (_) {}
     }
+    _savedEnabled = false; // the persisted choice is now disabled
     try {
       await BackgroundMonitor.configure(autoStartOnBoot: false);
     } catch (_) {}

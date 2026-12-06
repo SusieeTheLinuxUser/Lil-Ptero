@@ -188,6 +188,50 @@ void main() {
         reason: 'a failed action must not leave the buttons stuck');
   });
 
+  testWidgets('confirming a power dialog after the tab was disposed does not crash and sends nothing',
+      (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    var powerRequests = 0;
+    final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+      if (request.method == 'POST') powerRequests++;
+      return http.Response(resourcesBody(), 200);
+    }));
+    addTearDown(api.close);
+    late Route<void> detailRoute;
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () {
+              detailRoute = MaterialPageRoute(
+                builder: (_) => Scaffold(body: OverviewTab(credentials: credentials, server: server, apiClient: api)),
+              );
+              Navigator.of(context).push(detailRoute);
+            },
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Stop'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stop server?'), findsOneWidget);
+
+    // Pop the detail route out from under the still-open dialog, disposing
+    // the tab while showDialog's future is pending.
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+    navigator.removeRoute(detailRoute);
+    await tester.pumpAndSettle();
+
+    // Confirming now resolves the dialog with true after the state is gone.
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Stop')));
+    await tester.pumpAndSettle();
+    expect(powerRequests, 0);
+  });
+
   testWidgets('dispose does not close an injected api client', (tester) async {
     // ServerDetailScreen hands one shared client to both tabs: closing it here
     // would kill the console tab's socket.
