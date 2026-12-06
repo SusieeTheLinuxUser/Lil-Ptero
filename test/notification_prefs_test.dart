@@ -20,6 +20,7 @@ void main() {
   late List<Completer<void>> configureGates; // same for configure()
   var failWrites = false; // simulate a failing secure-storage write
   var failConfigure = false; // simulate the background service rejecting configure()
+  var failStart = false; // simulate the background service refusing start()
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -30,6 +31,7 @@ void main() {
     configureGates = [];
     failWrites = false;
     failConfigure = false;
+    failStart = false;
     NotificationPrefs.resetQueue();
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = call.arguments as Map?;
@@ -51,7 +53,10 @@ void main() {
         if (failConfigure) throw PlatformException(code: 'test_configure_failure');
         if (configureGates.isNotEmpty) await configureGates.removeAt(0).future;
       }
-      if (call.method == 'start' && startGates.isNotEmpty) await startGates.removeAt(0).future;
+      if (call.method == 'start') {
+        if (failStart) throw PlatformException(code: 'test_start_failure');
+        if (startGates.isNotEmpty) await startGates.removeAt(0).future;
+      }
       return call.method == 'isServiceRunning' ? false : true;
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
@@ -99,6 +104,16 @@ void main() {
     await NotificationPrefs.load();
     expect(NotificationPrefs.enabled.value, isTrue);
     expect(calls, containsAllInOrder(['service.configure', 'service.start']));
+  });
+
+  test('a saved true whose service start fails loads as off, keeps the saved opt-in and does not throw',
+      () async {
+    stored['notifications_enabled'] = 'true';
+    failStart = true;
+    await NotificationPrefs.load(); // must not throw
+    expect(NotificationPrefs.enabled.value, isFalse, reason: 'the switch must not show on while the service is dead');
+    expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in stays so the next launch retries');
+    expect(calls, contains('service.start'));
   });
 
   test('a junk saved value loads as off and starts nothing', () async {

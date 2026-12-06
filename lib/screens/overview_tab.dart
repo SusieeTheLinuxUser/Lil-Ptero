@@ -84,6 +84,7 @@ class _OverviewTabState extends State<OverviewTab> {
       );
       if (confirmed != true) return;
     }
+    if (!mounted) return; // the screen can be popped while the dialog was up
     setState(() => _busy = true);
     try {
       await _api.sendPower(widget.server.identifier, signal);

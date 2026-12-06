@@ -13,7 +13,11 @@ class Credentials {
   static Future<Credentials?> load() async {
     final url = await _storage.read(key: _panelUrlKey);
     final key = await _storage.read(key: _apiKeyKey);
-    if (url == null || key == null) return null;
+    if (url == null && key == null) return null;
+    // A half-written save (one of the two writes failed) is unreadable data,
+    // not a logged-out state: throw so startup wipes it and shows the
+    // restore notice instead of silently showing plain Setup.
+    if (url == null || key == null) throw StateError('Incomplete saved credentials');
     return Credentials(panelUrl: url, apiKey: key);
   }
 

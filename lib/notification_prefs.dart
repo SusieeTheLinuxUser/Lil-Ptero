@@ -47,10 +47,22 @@ class NotificationPrefs {
   static Future<void> load() async {
     _shutdown = false; // an app start is a new session
     final saved = await _storage.read(key: _enabledKey);
-    enabled.value = saved == 'true';
+    final savedOn = saved == 'true';
 
-    await BackgroundMonitor.configure(autoStartOnBoot: enabled.value);
-    if (enabled.value) await BackgroundMonitor.start();
+    await BackgroundMonitor.configure(autoStartOnBoot: savedOn);
+    if (savedOn) {
+      try {
+        await BackgroundMonitor.start();
+        // Flip only once the service actually runs: the switch must not show
+        // on while the watcher is dead. The saved opt-in stays, so the next
+        // launch retries the start.
+        enabled.value = true;
+      } catch (_) {
+        enabled.value = false;
+      }
+    } else {
+      enabled.value = false;
+    }
   }
 
   /// Returns false (and stays off) when turning on is refused because the

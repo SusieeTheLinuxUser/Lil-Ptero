@@ -58,4 +58,29 @@ void main() {
     await Credentials.reset();
     expect(calls, contains('deleteAll'));
   });
+
+  // A save that failed between its two writes leaves one key behind.
+  Future<Object?> partialHandler(MethodCall call) async {
+    calls.add(call.method);
+    final args = call.arguments as Map?;
+    if (call.method == 'read') return args?['key'] == 'panel_url' ? 'https://panel.example.com' : null;
+    return null;
+  }
+
+  test('a half-written save throws instead of reading as logged out', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, partialHandler);
+    await expectLater(Credentials.load(), throwsA(isA<StateError>()));
+  });
+
+  testWidgets('a half-written saved login shows setup with the notice and wipes storage', (
+    WidgetTester tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, partialHandler);
+    await tester.pumpWidget(const PterodactylMobileApp());
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("couldn't be read"), findsOneWidget);
+    expect(find.text('Connect'), findsOneWidget);
+    expect(calls, contains('deleteAll'));
+  });
 }
