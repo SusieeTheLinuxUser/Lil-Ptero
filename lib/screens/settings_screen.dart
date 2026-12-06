@@ -112,6 +112,10 @@ class SettingsScreen extends StatelessWidget {
                         return;
                       }
                       if (allowed || !context.mounted) return;
+                      // A disconnect is removing the login, so the watcher
+                      // can't change now — that's not a permission problem,
+                      // so don't show the permission instruction.
+                      if (NotificationPrefs.shutdownInProgress) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text('Allow notifications for Pterodactyl Mobile in Android settings first.'),

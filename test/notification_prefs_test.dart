@@ -82,6 +82,8 @@ void main() {
     expect(await NotificationPrefs.setEnabled(true), isFalse);
     expect(calls, contains('notifications.requestNotificationsPermission'));
     expect(NotificationPrefs.enabled.value, isFalse);
+    // A permission denial is distinguishable from a shutdown rejection.
+    expect(NotificationPrefs.shutdownInProgress, isFalse);
     expect(calls.where((c) => !c.startsWith('notifications.')), isEmpty);
   });
 
@@ -200,6 +202,8 @@ void main() {
     final optIn = NotificationPrefs.setEnabled(true); // e.g. tapped while disconnect is awaiting
     await disconnect;
     expect(await optIn, isFalse);
+    // The rejection is a shutdown, not a permission denial.
+    expect(NotificationPrefs.shutdownInProgress, isTrue);
     expect(stored['notifications_enabled'], 'false');
     expect(NotificationPrefs.enabled.value, isFalse);
     expect(calls.where((c) => c == 'service.start'), isEmpty);

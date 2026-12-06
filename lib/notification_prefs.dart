@@ -30,6 +30,11 @@ class NotificationPrefs {
   /// A successful login begins a new session: opt-ins are accepted again.
   static void newSession() => _shutdown = false;
 
+  /// True while a disconnect shutdown is latched and opt-ins are rejected.
+  /// Lets the UI tell a shutdown rejection apart from a permission denial
+  /// (both make [setEnabled] return false).
+  static bool get shutdownInProgress => _shutdown;
+
   /// Test hook: clears the serialization queue and the shutdown flag. Each
   /// test runs in its own zone and a future left over from a finished test
   /// would never complete, so the queue is reset to null (not to a future).

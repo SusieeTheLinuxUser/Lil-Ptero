@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -27,6 +29,7 @@ void main() {
   var failStorageWrites = false; // simulate a failing secure-storage write
   var failStorageDeletes = false; // simulate credential removal failing
   var failConfigure = false; // simulate the background service rejecting configure()
+  Completer<void>? deleteGate; // when set, delete/deleteAll hang until it completes
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -38,6 +41,7 @@ void main() {
     failStorageWrites = false;
     failStorageDeletes = false;
     failConfigure = false;
+    deleteGate = null;
     ThemePrefs.accent.value = AccentPreset.green;
     NotificationPrefs.enabled.value = false;
     NotificationPrefs.resetQueue();
@@ -55,10 +59,12 @@ void main() {
           return null;
         case 'delete':
           if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
+          if (deleteGate != null) await deleteGate!.future;
           store.remove(key);
           return null;
         case 'deleteAll':
           if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
+          if (deleteGate != null) await deleteGate!.future;
           store.clear();
           return null;
         default:
@@ -297,5 +303,36 @@ void main() {
     expect(store['notifications_enabled'], 'true');
     expect(NotificationPrefs.enabled.value, isTrue);
     expect(serviceCalls, contains('start'));
+  });
+
+  testWidgets('a watcher toggle during disconnect shows no permission hint', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    final gate = Completer<void>();
+    deleteGate = gate; // credential removal hangs, so Settings stays mounted
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect to Pterodactyl'), findsNothing); // still on Settings
+
+    await tester.dragUntilVisible(find.text('Server status notifications'), find.byType(ListView).first,
+        const Offset(0, 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server status notifications'));
+    await tester.pumpAndSettle();
+
+    // Rejected because of the shutdown — not reported as a permission denial.
+    expect(
+        find.text('Allow notifications for Pterodactyl Mobile in Android settings first.'), findsNothing);
+    expect(store['notifications_enabled'], isNot('true'));
+    expect(NotificationPrefs.enabled.value, isFalse);
+
+    gate.complete(); // let the credential removal finish
+    await tester.pumpAndSettle();
+    expect(find.text('Connect to Pterodactyl'), findsOneWidget);
   });
 }
