@@ -31,6 +31,9 @@ class SettingsScreen extends StatelessWidget {
       try {
         await Credentials.reset();
       } catch (_) {
+        // Both removal attempts failed: the user is still logged in, so
+        // unlatch the shutdown — opt-ins must be accepted again.
+        NotificationPrefs.newSession();
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("Couldn't remove your saved login. Please try again.")),

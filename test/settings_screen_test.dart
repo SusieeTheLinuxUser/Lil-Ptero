@@ -25,6 +25,7 @@ void main() {
   var serviceRunning = false; // what the service channel reports
   var notificationsGranted = true; // the answer to requestNotificationsPermission
   var failStorageWrites = false; // simulate a failing secure-storage write
+  var failStorageDeletes = false; // simulate credential removal failing
   var failConfigure = false; // simulate the background service rejecting configure()
 
   setUp(() {
@@ -35,6 +36,7 @@ void main() {
     serviceRunning = false;
     notificationsGranted = true;
     failStorageWrites = false;
+    failStorageDeletes = false;
     failConfigure = false;
     ThemePrefs.accent.value = AccentPreset.green;
     NotificationPrefs.enabled.value = false;
@@ -52,9 +54,11 @@ void main() {
           if (key != null && value != null) store[key] = value;
           return null;
         case 'delete':
+          if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
           store.remove(key);
           return null;
         case 'deleteAll':
+          if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
           store.clear();
           return null;
         default:
@@ -265,5 +269,33 @@ void main() {
     expect(store['panel_url'], isNull);
     expect(store['api_key'], isNull);
     expect(find.text('Connect to Pterodactyl'), findsOneWidget);
+  });
+
+  testWidgets('a disconnect that fails to remove the login keeps opt-ins allowed', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    failStorageDeletes = true; // both Credentials.clear() and Credentials.reset() fail
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // Still logged in, on the settings screen, with the removal error shown.
+    expect(store['panel_url'], isNotNull);
+    expect(find.text("Couldn't remove your saved login. Please try again."), findsOneWidget);
+
+    // The shutdown must be unlatched: turning the watcher on works again.
+    await tester.dragUntilVisible(find.text('Server status notifications'), find.byType(ListView).first,
+        const Offset(0, 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Server status notifications'));
+    await tester.pumpAndSettle();
+
+    expect(store['notifications_enabled'], 'true');
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(serviceCalls, contains('start'));
   });
 }

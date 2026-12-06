@@ -17,6 +17,7 @@ void main() {
   late List<String> calls; // every plugin call, prefixed by channel
   late Map<String, String> stored; // the "secure storage" contents
   late List<Completer<void>> startGates; // when non-empty, each start() awaits the next gate
+  late List<Completer<void>> configureGates; // same for configure()
   var failWrites = false; // simulate a failing secure-storage write
   var failConfigure = false; // simulate the background service rejecting configure()
 
@@ -26,6 +27,7 @@ void main() {
     calls = [];
     stored = {};
     startGates = [];
+    configureGates = [];
     failWrites = false;
     failConfigure = false;
     NotificationPrefs.resetQueue();
@@ -45,7 +47,10 @@ void main() {
     });
     messenger.setMockMethodCallHandler(service, (call) async {
       calls.add('service.${call.method}');
-      if (call.method == 'configure' && failConfigure) throw PlatformException(code: 'test_configure_failure');
+      if (call.method == 'configure') {
+        if (failConfigure) throw PlatformException(code: 'test_configure_failure');
+        if (configureGates.isNotEmpty) await configureGates.removeAt(0).future;
+      }
       if (call.method == 'start' && startGates.isNotEmpty) await startGates.removeAt(0).future;
       return call.method == 'isServiceRunning' ? false : true;
     });
@@ -198,6 +203,28 @@ void main() {
     expect(stored['notifications_enabled'], 'false');
     expect(NotificationPrefs.enabled.value, isFalse);
     expect(calls.where((c) => c == 'service.start'), isEmpty);
+  });
+
+  test('a queued disconnect writes false after a failed in-flight disable rolls back', () async {
+    permission(granted: true);
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    // The in-flight disable hangs in configure; when it fails, its rollback
+    // writes the previous 'true' again. The disconnect is queued behind it.
+    final gate = Completer<void>();
+    configureGates.add(gate);
+    final disable = NotificationPrefs.setEnabled(false);
+    await flush();
+    final disconnect = NotificationPrefs.disableForDisconnect();
+    gate.completeError(PlatformException(code: 'test_configure_failure'));
+    await expectLater(disable, throwsA(isA<PlatformException>()));
+    await disconnect;
+    // The shutdown must be the last write, after the rollback's 'true'.
+    final writes = calls.where((c) => c.startsWith('storage.write:notifications_enabled')).toList();
+    expect(writes, containsAllInOrder(['storage.write:notifications_enabled=true']));
+    expect(writes.last, 'storage.write:notifications_enabled=false');
+    expect(stored['notifications_enabled'], 'false');
+    expect(NotificationPrefs.enabled.value, isFalse);
   });
 
   test('a new session accepts opt-ins again after a disconnect shutdown', () async {
