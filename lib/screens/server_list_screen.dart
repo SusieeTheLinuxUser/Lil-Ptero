@@ -23,6 +23,8 @@ class _ServerListScreenState extends State<ServerListScreen> {
   late Future<List<PteroServer>> _future;
   // True once any load succeeded: from then on a failed refresh keeps the list.
   var _loaded = false;
+  // Bumped by every refresh, so a slower older request can't overwrite a newer result.
+  var _generation = 0;
 
   @override
   void initState() {
@@ -40,6 +42,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
 
   Future<void> _refresh() async {
     final request = _client.listServers();
+    final generation = ++_generation;
     final hadList = _loaded;
     // Nothing loaded yet (first load failed): show the spinner and the new
     // result as before, so Retry visibly does something. The closure must be a
@@ -51,7 +54,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
     }
     try {
       final servers = await request;
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       // Hand the loaded list to the FutureBuilder as a completed future, so a
       // later failure can't blank it: with a list on screen, _future is only
       // replaced on success.
@@ -63,7 +66,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
       // Without a list the FutureBuilder already renders the error. With one,
       // keep it on screen and announce the failure instead. Don't rethrow into
       // onRefresh.
-      if (!mounted || !hadList) return;
+      if (!mounted || !hadList || generation != _generation) return;
       final why = e is ApiException ? ' (${e.message})' : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text("Couldn't refresh your servers$why. Please try again.")),
