@@ -21,7 +21,9 @@ class SettingsScreen extends StatelessWidget {
     // Stop the background watcher first so it doesn't keep running (and
     // look alive) with no credentials left to poll with.
     try {
-      await NotificationPrefs.setEnabled(false);
+      // Not setEnabled(false): the shutdown path must never restore the old
+      // opt-in, or the next launch would start the watcher with no credentials.
+      await NotificationPrefs.disableForDisconnect();
     } catch (_) {} // disconnecting must still happen even if this fails
     try {
       await Credentials.clear();

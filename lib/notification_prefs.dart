@@ -14,6 +14,18 @@ class NotificationPrefs {
 
   static final ValueNotifier<bool> enabled = ValueNotifier(false);
 
+  /// Serializes [setEnabled] calls: a toggle requested while another is
+  /// still saving runs only after it settles, so a failed earlier call
+  /// cannot roll back a value a later accepted call already wrote. Null
+  /// while idle; the seed future is created in the caller's zone.
+  static Future<bool>? _pending;
+
+  /// Test hook: clears the serialization queue. Each test runs in its own
+  /// zone and a future left over from a finished test would never complete,
+  /// so the queue is reset to null (not to a future) here.
+  @visibleForTesting
+  static void resetQueue() => _pending = null;
+
   static Future<void> load() async {
     final saved = await _storage.read(key: _enabledKey);
     enabled.value = saved == 'true';
@@ -27,8 +39,16 @@ class NotificationPrefs {
   /// notifier only flips after the save and the service change both
   /// succeed; on any error the previous saved choice is restored
   /// best-effort and the error rethrown, so the UI can stay on the old
-  /// value.
-  static Future<bool> setEnabled(bool value) async {
+  /// value. Calls are serialized (see [_pending]): a toggle requested while
+  /// another is still saving runs only after it settles.
+  static Future<bool> setEnabled(bool value) {
+    final result = (_pending ??= Future.value(false)).then((_) => _setEnabled(value));
+    // Keep the queue alive after a failure; the error still reaches the caller.
+    _pending = result.catchError((_) => false);
+    return result;
+  }
+
+  static Future<bool> _setEnabled(bool value) async {
     // Ask only when the user opts in, not on every launch. null = Android 12
     // or older, where there's no runtime permission.
     if (value && await _requestPermission() == false) return false;
@@ -54,6 +74,28 @@ class NotificationPrefs {
     }
     enabled.value = value;
     return true;
+  }
+
+  /// Shutdown path for Disconnect: persist the disabled choice and stop the
+  /// watcher, but never restore the previous opt-in — credentials are about
+  /// to be cleared, and a restored `true` would start the watcher logged-out
+  /// on the next launch. Best-effort throughout and never throws, because
+  /// disconnecting must proceed regardless.
+  static Future<void> disableForDisconnect() async {
+    try {
+      await _storage.write(key: _enabledKey, value: 'false');
+    } catch (_) {
+      try {
+        await _storage.delete(key: _enabledKey); // absent reads as disabled in load()
+      } catch (_) {}
+    }
+    try {
+      await BackgroundMonitor.configure(autoStartOnBoot: false);
+    } catch (_) {}
+    try {
+      await BackgroundMonitor.stop();
+    } catch (_) {}
+    enabled.value = false;
   }
 
   static Future<bool?> _requestPermission() async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -14,6 +16,7 @@ void main() {
 
   late List<String> calls; // every plugin call, prefixed by channel
   late Map<String, String> stored; // the "secure storage" contents
+  late List<Completer<void>> startGates; // when non-empty, each start() awaits the next gate
   var failWrites = false; // simulate a failing secure-storage write
   var failConfigure = false; // simulate the background service rejecting configure()
 
@@ -22,17 +25,28 @@ void main() {
     FlutterBackgroundServiceAndroid.registerWith();
     calls = [];
     stored = {};
+    startGates = [];
     failWrites = false;
     failConfigure = false;
+    NotificationPrefs.resetQueue();
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = call.arguments as Map?;
       calls.add(call.method == 'write' ? 'storage.write:${args?['key']}=${args?['value']}' : 'storage.${call.method}');
-      if (call.method == 'write' && failWrites) throw PlatformException(code: 'test_write_failure');
+      if (call.method == 'write') {
+        if (failWrites) throw PlatformException(code: 'test_write_failure');
+        stored[args?['key'] as String] = args?['value'] as String;
+        return null;
+      }
+      if (call.method == 'delete') {
+        stored.remove(args?['key']);
+        return null;
+      }
       return call.method == 'read' ? stored[args?['key']] : null;
     });
     messenger.setMockMethodCallHandler(service, (call) async {
       calls.add('service.${call.method}');
       if (call.method == 'configure' && failConfigure) throw PlatformException(code: 'test_configure_failure');
+      if (call.method == 'start' && startGates.isNotEmpty) await startGates.removeAt(0).future;
       return call.method == 'isServiceRunning' ? false : true;
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
@@ -50,6 +64,12 @@ void main() {
       calls.add('notifications.${call.method}');
       return call.method == 'requestNotificationsPermission' ? granted : true;
     });
+  }
+
+  Future<void> flush() async {
+    for (var i = 0; i < 100; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 
   test('turning the monitor on with notifications denied stays off and saves nothing', () async {
@@ -114,5 +134,39 @@ void main() {
       ]),
     );
     expect(calls.where((c) => c == 'service.start'), isEmpty);
+  });
+
+  test('overlapping enable requests are serialized: a failed first request cannot roll back the second',
+      () async {
+    permission(granted: true);
+    final gate = Completer<void>();
+    startGates.add(gate); // the first request's start() hangs on this gate
+    startGates.add(Completer<void>()..complete()); // the second request's start() succeeds immediately
+    final first = NotificationPrefs.setEnabled(true);
+    final second = NotificationPrefs.setEnabled(true);
+    await flush(); // let the first request reach its start call
+    gate.completeError(PlatformException(code: 'test_start_failure'));
+    await expectLater(first, throwsA(isA<PlatformException>()));
+    expect(await second, isTrue);
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(stored['notifications_enabled'], 'true'); // not rolled back to false by the failed first request
+  });
+
+  test('the disconnect shutdown keeps the disabled choice even when configure fails', () async {
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    failConfigure = true;
+    await NotificationPrefs.disableForDisconnect(); // must not throw
+    expect(stored['notifications_enabled'], 'false'); // not restored to true
+    expect(NotificationPrefs.enabled.value, isFalse);
+  });
+
+  test('the disconnect shutdown deletes the key when the write fails', () async {
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true;
+    failWrites = true;
+    await NotificationPrefs.disableForDisconnect(); // must not throw
+    expect(stored.containsKey('notifications_enabled'), isFalse); // absent reads as disabled in load()
+    expect(NotificationPrefs.enabled.value, isFalse);
   });
 }

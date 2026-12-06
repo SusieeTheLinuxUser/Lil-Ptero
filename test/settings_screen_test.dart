@@ -25,6 +25,7 @@ void main() {
   var serviceRunning = false; // what the service channel reports
   var notificationsGranted = true; // the answer to requestNotificationsPermission
   var failStorageWrites = false; // simulate a failing secure-storage write
+  var failConfigure = false; // simulate the background service rejecting configure()
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -34,8 +35,10 @@ void main() {
     serviceRunning = false;
     notificationsGranted = true;
     failStorageWrites = false;
+    failConfigure = false;
     ThemePrefs.accent.value = AccentPreset.green;
     NotificationPrefs.enabled.value = false;
+    NotificationPrefs.resetQueue();
     UpdatePrefs.enabled.value = true;
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = (call.arguments as Map?)?.cast<String, dynamic>();
@@ -63,6 +66,9 @@ void main() {
       switch (call.method) {
         case 'isServiceRunning':
           return serviceRunning;
+        case 'configure':
+          if (failConfigure) throw PlatformException(code: 'test_configure_failure');
+          return true;
         case 'start':
           serviceRunning = true;
           return true;
@@ -238,5 +244,26 @@ void main() {
     expect(store['api_key'], isNull);
     expect(store['notifications_enabled'], 'false');
     expect(find.text('Connect to Pterodactyl'), findsOneWidget); // the setup app bar
+  });
+
+  testWidgets('disconnect keeps the watcher disabled even when stopping the service fails', (tester) async {
+    NotificationPrefs.enabled.value = true;
+    store['notifications_enabled'] = 'true';
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    failConfigure = true;
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // A restored 'true' would start the watcher logged-out on the next launch.
+    expect(store['notifications_enabled'], 'false');
+    expect(store['panel_url'], isNull);
+    expect(store['api_key'], isNull);
+    expect(find.text('Connect to Pterodactyl'), findsOneWidget);
   });
 }

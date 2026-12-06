@@ -110,7 +110,13 @@ class BackgroundMonitor {
 
   static Future<void> start() async {
     final service = FlutterBackgroundService();
-    if (!await service.isRunning()) service.startService();
+    // Await the native start call and treat a false result as failure, so a
+    // start that doesn't take propagates to the caller (which keeps the
+    // Settings switch on its old value). stop() can only send stopService —
+    // it cannot confirm the service actually stopped.
+    if (!await service.isRunning() && !await service.startService()) {
+      throw StateError('Background service did not start');
+    }
   }
 
   static Future<void> stop() async {
