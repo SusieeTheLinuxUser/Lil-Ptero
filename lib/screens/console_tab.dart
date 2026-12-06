@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../api_client.dart';
 import '../console_socket.dart';
@@ -17,8 +18,19 @@ class ConsoleTab extends StatefulWidget {
   /// [apiClient]).
   final ConsoleSocket Function(PterodactylApiClient apiClient, String serverIdentifier)? socketFactory;
 
+  /// Overrides the HTTP client behind the API client the tab creates itself,
+  /// for widget tests (same role as [apiClient]); ignored when [apiClient] is
+  /// given.
+  final http.Client Function()? httpClientFactory;
+
   const ConsoleTab(
-      {super.key, required this.credentials, required this.server, required this.tabController, this.apiClient, this.socketFactory});
+      {super.key,
+      required this.credentials,
+      required this.server,
+      required this.tabController,
+      this.apiClient,
+      this.socketFactory,
+      this.httpClientFactory});
 
   @override
   State<ConsoleTab> createState() => _ConsoleTabState();
@@ -44,7 +56,7 @@ class _ConsoleTabState extends State<ConsoleTab> {
   void initState() {
     super.initState();
     _ownApiClient = widget.apiClient == null;
-    _api = widget.apiClient ?? PterodactylApiClient(widget.credentials);
+    _api = widget.apiClient ?? PterodactylApiClient(widget.credentials, client: widget.httpClientFactory?.call());
     widget.tabController.addListener(_onTabChanged);
     if (widget.tabController.index == 1) _connect();
   }

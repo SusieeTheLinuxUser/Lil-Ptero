@@ -89,11 +89,19 @@ void main() {
       expect(normalizePanelUrl('https://[::1]:8080/x?y'), 'https://[::1]:8080/x');
     });
     test('a query that swallows the scheme does not throw, it is rejected by the validator', () {
-      // '?https://host' strips down to '' — must return that (invalid, but a
-      // string), not RangeError from slicing past the missing '://'.
-      expect(normalizePanelUrl('?https://host'), '');
-      expect(normalizePanelUrl('#https://host'), '');
-      expect(normalizePanelUrl('x?https://host'), 'x');
+      // '?https://host' strips down to '' and prefixes to 'https:' — no
+      // authority, so the validator rejects it; never a RangeError from
+      // slicing past a missing '://'.
+      expect(normalizePanelUrl('?https://host'), 'https:');
+      expect(normalizePanelUrl('#https://host'), 'https:');
+      expect(normalizePanelUrl('x?https://host'), 'https://x');
+    });
+    test('a URL inside the query or fragment is not mistaken for a scheme', () {
+      // Scheme detection must ignore '://' inside the query/fragment, so a
+      // scheme-less host still gets the https:// prefix.
+      expect(normalizePanelUrl('panel.example.com?next=https://other.example'), 'https://panel.example.com');
+      expect(normalizePanelUrl('panel.example.com#https://other.example'), 'https://panel.example.com');
+      expect(normalizePanelUrl('//host?u=https://x'), 'https://host');
     });
   });
 }

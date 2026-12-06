@@ -35,16 +35,25 @@ class _StubSocket extends ConsoleSocket {
 }
 
 /// A mock HTTP client that records [close] calls, so tests can tell whether
-/// the widget closed the API client it was given.
+/// the widget closed the API client it was given. Like a real client, it
+/// refuses requests after close.
 class _CloseTrackingClient extends MockClient {
   _CloseTrackingClient(super.handler);
 
   var closeCount = 0;
+  var _closed = false;
 
   @override
   void close() {
     closeCount++;
+    _closed = true;
     super.close();
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (_closed) throw StateError('Cannot use a client after close()');
+    return super.send(request);
   }
 }
 
@@ -211,6 +220,7 @@ void main() {
   testWidgets('dispose closes the api client the tab created itself', (tester) async {
     PterodactylApiClient? ownedApi;
     final sockets = <_StubSocket>[];
+    final httpClient = _CloseTrackingClient((_) async => http.Response('{"data":[]}', 200));
     await tester.pumpWidget(MaterialApp(
       home: DefaultTabController(
         length: 2,
@@ -220,6 +230,7 @@ void main() {
             body: ConsoleTab(
               credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
               // no apiClient: the tab creates and owns one
+              httpClientFactory: () => httpClient,
               server: const PteroServer(identifier: 'abc', name: 'Test'),
               tabController: DefaultTabController.of(context),
               socketFactory: (api, identifier) {
@@ -238,7 +249,10 @@ void main() {
     expect(api, isNotNull);
 
     await tester.pumpWidget(const SizedBox.shrink()); // disposes the tab
-    // The owned client is closed: a further request fails before any network
+    // Closure proven independently of any error message: the tab closed the
+    // HTTP client it created.
+    expect(httpClient.closeCount, 1);
+    // Separate check: a request on the closed client fails before any network
     // I/O (the http package's "already closed" StateError), which surfaces as
     // the generic unreachable-panel message — not as an HTTP status.
     await expectLater(
