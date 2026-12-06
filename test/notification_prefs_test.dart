@@ -14,19 +14,25 @@ void main() {
 
   late List<String> calls; // every plugin call, prefixed by channel
   late Map<String, String> stored; // the "secure storage" contents
+  var failWrites = false; // simulate a failing secure-storage write
+  var failConfigure = false; // simulate the background service rejecting configure()
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
     FlutterBackgroundServiceAndroid.registerWith();
     calls = [];
     stored = {};
+    failWrites = false;
+    failConfigure = false;
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = call.arguments as Map?;
       calls.add(call.method == 'write' ? 'storage.write:${args?['key']}=${args?['value']}' : 'storage.${call.method}');
+      if (call.method == 'write' && failWrites) throw PlatformException(code: 'test_write_failure');
       return call.method == 'read' ? stored[args?['key']] : null;
     });
     messenger.setMockMethodCallHandler(service, (call) async {
       calls.add('service.${call.method}');
+      if (call.method == 'configure' && failConfigure) throw PlatformException(code: 'test_configure_failure');
       return call.method == 'isServiceRunning' ? false : true;
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
@@ -74,5 +80,39 @@ void main() {
     await NotificationPrefs.load();
     expect(NotificationPrefs.enabled.value, isFalse);
     expect(calls.where((c) => c.startsWith('service.start')), isEmpty);
+  });
+
+  test('a failed storage write keeps the monitor off, restores the old value and rethrows', () async {
+    permission(granted: true);
+    failWrites = true;
+    await expectLater(NotificationPrefs.setEnabled(true), throwsA(isA<PlatformException>()));
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(
+      calls,
+      containsAllInOrder([
+        'storage.write:notifications_enabled=true',
+        'storage.write:notifications_enabled=false', // best-effort restore of the previous value
+        'service.configure', // best-effort restore of the boot config
+      ]),
+    );
+    expect(calls.where((c) => c == 'service.start'), isEmpty);
+  });
+
+  test('a failed service configure keeps the monitor off, restores the saved value and rethrows',
+      () async {
+    permission(granted: true);
+    failConfigure = true;
+    await expectLater(NotificationPrefs.setEnabled(true), throwsA(isA<PlatformException>()));
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(
+      calls,
+      containsAllInOrder([
+        'storage.write:notifications_enabled=true',
+        'service.configure',
+        'storage.write:notifications_enabled=false', // best-effort restore of the previous value
+        'service.configure',
+      ]),
+    );
+    expect(calls.where((c) => c == 'service.start'), isEmpty);
   });
 }

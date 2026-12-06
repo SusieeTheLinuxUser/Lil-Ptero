@@ -8,9 +8,11 @@ void main() {
   const storage = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
 
   late Map<String, String> store; // the "secure storage" contents
+  var failWrites = false; // simulate a failing secure-storage write
 
   setUp(() {
     store = {};
+    failWrites = false;
     ThemePrefs.accent.value = AccentPreset.green;
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = (call.arguments as Map?)?.cast<String, dynamic>();
@@ -19,6 +21,7 @@ void main() {
         case 'read':
           return key == null ? null : store[key];
         case 'write':
+          if (failWrites) throw PlatformException(code: 'test_write_failure');
           final value = args?['value'] as String?;
           if (key != null && value != null) store[key] = value;
           return null;
@@ -55,5 +58,12 @@ void main() {
     await ThemePrefs.setAccent(AccentPreset.pink);
     expect(ThemePrefs.accent.value, AccentPreset.pink);
     expect(store['accent_preset'], 'pink');
+  });
+
+  test('setAccent keeps the old accent when the write fails', () async {
+    failWrites = true;
+    await expectLater(ThemePrefs.setAccent(AccentPreset.pink), throwsA(isA<PlatformException>()));
+    expect(ThemePrefs.accent.value, AccentPreset.green);
+    expect(store.containsKey('accent_preset'), isFalse);
   });
 }

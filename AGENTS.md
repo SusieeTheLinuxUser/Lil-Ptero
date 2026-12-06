@@ -155,6 +155,7 @@ Each of these looks redundant or odd and isn't. All came out of real bugs (see `
 - **The reconnect countdown counts from elapsed `timer.tick`s and stops at zero** ([lib/screens/console_tab.dart](lib/screens/console_tab.dart) `_startCountdown`, :127-141): skipped timer callbacks can't leave stale banner text (`ac6e9d6`, `4793589`).
 - **Semantics labels** on the console command field and send button (`lib/screens/console_tab.dart:211`, `:221-224`), the resource gauges (`lib/widgets/resource_gauge.dart:17-19`), and the server-list settings button — TalkBack reads "CPU 42.0%" instead of a bare number; covered by `test/semantics_test.dart` (`7569afa`, `d6b03f4`, `de8633a`, `1820d54`).
 - **The background monitor skips a tick while the previous poll runs and clears its state baseline once per run** ([lib/background_monitor.dart](lib/background_monitor.dart) :43-47, :54-57): alerts fire only on stops the run actually sees, never for a stop that happened while nothing was watching.
+- **Settings switches flip only after their save succeeds** ([lib/notification_prefs.dart](lib/notification_prefs.dart), [lib/update_prefs.dart](lib/update_prefs.dart), [lib/theme_prefs.dart](lib/theme_prefs.dart)): each notifier is set after the storage write (and, for the watcher, after the service configure/start/stop), so a failed save leaves the UI on the old value and Settings shows a SnackBar.
 
 ## The Pterodactyl Client API (what this app talks to)
 

@@ -23,19 +23,36 @@ class NotificationPrefs {
   }
 
   /// Returns false (and stays off) when turning on is refused because the
-  /// notification permission was denied: alerts would never show.
+  /// notification permission was denied: alerts would never show. The
+  /// notifier only flips after the save and the service change both
+  /// succeed; on any error the previous saved choice is restored
+  /// best-effort and the error rethrown, so the UI can stay on the old
+  /// value.
   static Future<bool> setEnabled(bool value) async {
     // Ask only when the user opts in, not on every launch. null = Android 12
     // or older, where there's no runtime permission.
     if (value && await _requestPermission() == false) return false;
-    enabled.value = value;
-    await _storage.write(key: _enabledKey, value: value.toString());
-    await BackgroundMonitor.configure(autoStartOnBoot: value);
-    if (value) {
-      await BackgroundMonitor.start();
-    } else {
-      await BackgroundMonitor.stop();
+    final previous = enabled.value;
+    try {
+      await _storage.write(key: _enabledKey, value: value.toString());
+      await BackgroundMonitor.configure(autoStartOnBoot: value);
+      if (value) {
+        await BackgroundMonitor.start();
+      } else {
+        await BackgroundMonitor.stop();
+      }
+    } catch (_) {
+      // Best-effort restore of the saved choice and the boot config; each
+      // failure is ignored, the original error is what propagates.
+      try {
+        await _storage.write(key: _enabledKey, value: previous.toString());
+      } catch (_) {}
+      try {
+        await BackgroundMonitor.configure(autoStartOnBoot: previous);
+      } catch (_) {}
+      rethrow;
     }
+    enabled.value = value;
     return true;
   }
 

@@ -37,8 +37,11 @@ class UpdatePrefs {
   }
 
   static Future<void> setEnabled(bool value) async {
-    enabled.value = value;
+    // Save first: if the write throws, the notifier keeps the old value and
+    // the error propagates to the caller instead of showing a switch state
+    // that a restart would revert.
     await _storage.write(key: _enabledKey, value: value.toString());
+    enabled.value = value;
   }
 
   /// Checks for a newer version at most once per 24h and, if one is out,

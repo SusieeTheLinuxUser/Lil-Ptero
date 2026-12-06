@@ -24,6 +24,7 @@ void main() {
   late List<String> serviceCalls; // every background-service plugin call
   var serviceRunning = false; // what the service channel reports
   var notificationsGranted = true; // the answer to requestNotificationsPermission
+  var failStorageWrites = false; // simulate a failing secure-storage write
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -32,6 +33,7 @@ void main() {
     serviceCalls = [];
     serviceRunning = false;
     notificationsGranted = true;
+    failStorageWrites = false;
     ThemePrefs.accent.value = AccentPreset.green;
     NotificationPrefs.enabled.value = false;
     UpdatePrefs.enabled.value = true;
@@ -42,6 +44,7 @@ void main() {
         case 'read':
           return key == null ? null : store[key];
         case 'write':
+          if (failStorageWrites) throw PlatformException(code: 'test_write_failure');
           final value = args?['value'] as String?;
           if (key != null && value != null) store[key] = value;
           return null;
@@ -173,6 +176,50 @@ void main() {
     expect(find.text('Allow notifications for Pterodactyl Mobile in Android settings first.'),
         findsOneWidget);
     expect(find.text('Disable battery optimization'), findsNothing);
+  });
+
+  testWidgets('a failed save keeps the update switch on, stores nothing and shows a SnackBar',
+      (tester) async {
+    failStorageWrites = true;
+    await pumpSettings(tester);
+
+    await tester.tap(find.text('Check for updates'));
+    await tester.pumpAndSettle();
+
+    expect(UpdatePrefs.enabled.value, isTrue);
+    expect(store.containsKey('update_check_enabled'), isFalse);
+    final tile = find.ancestor(of: find.text('Check for updates'), matching: find.byType(SwitchListTile));
+    expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+    expect(find.text("Couldn't save that setting. Please try again."), findsOneWidget);
+  });
+
+  testWidgets('a failed save keeps the watcher switch off, stores nothing and shows a SnackBar',
+      (tester) async {
+    failStorageWrites = true;
+    await pumpSettings(tester);
+
+    await tester.tap(find.text('Server status notifications'));
+    await tester.pumpAndSettle();
+
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(store.containsKey('notifications_enabled'), isFalse);
+    final tile =
+        find.ancestor(of: find.text('Server status notifications'), matching: find.byType(SwitchListTile));
+    expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+    expect(find.text("Couldn't save that setting. Please try again."), findsOneWidget);
+    expect(find.text('Disable battery optimization'), findsNothing);
+  });
+
+  testWidgets('a failed accent save keeps the old accent and shows a SnackBar', (tester) async {
+    failStorageWrites = true;
+    await pumpSettings(tester);
+
+    await tester.tap(find.text('Purple'));
+    await tester.pumpAndSettle();
+
+    expect(ThemePrefs.accent.value, AccentPreset.green);
+    expect(store.containsKey('accent_preset'), isFalse);
+    expect(find.text("Couldn't save that setting. Please try again."), findsOneWidget);
   });
 
   testWidgets('disconnect clears the login and lands back on setup', (tester) async {

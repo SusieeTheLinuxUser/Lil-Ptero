@@ -43,6 +43,10 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  void _showSaveFailed(BuildContext context) => ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Couldn't save that setting. Please try again.")),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -69,7 +73,13 @@ class SettingsScreen extends StatelessWidget {
                       _AccentSwatch(
                         preset: preset,
                         selected: preset == selected,
-                        onTap: () => ThemePrefs.setAccent(preset),
+                        onTap: () async {
+                          try {
+                            await ThemePrefs.setAccent(preset);
+                          } catch (_) {
+                            if (context.mounted) _showSaveFailed(context);
+                          }
+                        },
                       ),
                   ],
                 );
@@ -89,7 +99,14 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     value: enabled,
                     onChanged: (value) async {
-                      if (await NotificationPrefs.setEnabled(value) || !context.mounted) return;
+                      final bool allowed;
+                      try {
+                        allowed = await NotificationPrefs.setEnabled(value);
+                      } catch (_) {
+                        if (context.mounted) _showSaveFailed(context);
+                        return;
+                      }
+                      if (allowed || !context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text('Allow notifications for Pterodactyl Mobile in Android settings first.'),
@@ -115,7 +132,13 @@ class SettingsScreen extends StatelessWidget {
               title: const Text('Check for updates'),
               subtitle: const Text('Once a day on start, shows a banner when a newer version is out'),
               value: enabled,
-              onChanged: UpdatePrefs.setEnabled,
+              onChanged: (value) async {
+                try {
+                  await UpdatePrefs.setEnabled(value);
+                } catch (_) {
+                  if (context.mounted) _showSaveFailed(context);
+                }
+              },
             ),
           ),
           const Divider(),
