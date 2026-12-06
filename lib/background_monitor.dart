@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'secure_storage.dart';
@@ -24,6 +25,16 @@ void carryForwardPreviousState(
     Map<String, String> currentStates, Map<String, String> lastStates, String identifier) {
   final previous = lastStates[identifier];
   if (previous != null) currentStates[identifier] = previous;
+}
+
+/// Posts the liveness text to the persistent notification, swallowing any
+/// rejection (the service stopping, Android refusing the notification): a
+/// tick must never end in an unhandled async error in the isolate. [post] is
+/// injectable for tests.
+Future<void> postStatus(Future<void> Function(String status) post, String status) async {
+  try {
+    await post(status);
+  } catch (_) {}
 }
 
 /// Entry point for the background service isolate. Must be a public
@@ -55,14 +66,16 @@ void backgroundServiceEntrypoint(ServiceInstance service) {
           await BackgroundMonitor._storage.delete(key: BackgroundMonitor._lastStatesKey);
           baselineCleared = true;
         }
-        await BackgroundMonitor._pollOnce(notifications);
+        await BackgroundMonitor.pollOnce(notifications);
         status = 'Last checked $clock';
       } catch (_) {
         status = 'Check failed at $clock';
       }
-      if (service is AndroidServiceInstance) {
-        await service.setForegroundNotificationInfo(title: 'Pterodactyl Mobile', content: status);
-      }
+      await postStatus((text) async {
+        if (service is AndroidServiceInstance) {
+          await service.setForegroundNotificationInfo(title: 'Pterodactyl Mobile', content: text);
+        }
+      }, status);
     } finally {
       busy = false;
     }
@@ -124,7 +137,10 @@ class BackgroundMonitor {
     if (await service.isRunning()) service.invoke('stopService');
   }
 
-  static Future<void> _pollOnce(FlutterLocalNotificationsPlugin notifications) async {
+  /// One poll pass. [api] is injectable for tests; a created client is closed
+  /// here, an injected one stays with its caller.
+  @visibleForTesting
+  static Future<void> pollOnce(FlutterLocalNotificationsPlugin notifications, {PterodactylApiClient? api}) async {
     final credentials = await Credentials.load();
     // Throw, so the notification says "Check failed" instead of a fresh "Last checked".
     if (credentials == null) throw StateError('Not logged in');
@@ -134,14 +150,15 @@ class BackgroundMonitor {
         ? <String, String>{}
         : (jsonDecode(lastStatesRaw) as Map).cast<String, String>();
 
-    final api = PterodactylApiClient(credentials);
+    final ownApi = api == null;
+    final client = api ?? PterodactylApiClient(credentials);
     try {
-      final servers = await api.listServers();
+      final servers = await client.listServers();
       final currentStates = <String, String>{};
       for (final server in servers) {
         final ServerState state;
         try {
-          state = (await api.getResources(server.identifier)).currentState;
+          state = (await client.getResources(server.identifier)).currentState;
         } catch (_) {
           carryForwardPreviousState(currentStates, lastStates, server.identifier);
           continue;
@@ -149,17 +166,23 @@ class BackgroundMonitor {
         currentStates[server.identifier] = state.name;
 
         if (shouldNotifyOffline(lastStates[server.identifier], state)) {
-          await notifications.show(
-            id: server.identifier.hashCode,
-            title: server.name,
-            body: 'Server stopped',
-            notificationDetails: const NotificationDetails(android: _channel),
-          );
+          try {
+            await notifications.show(
+              id: server.identifier.hashCode,
+              title: server.name,
+              body: 'Server stopped',
+              notificationDetails: const NotificationDetails(android: _channel),
+            );
+          } catch (_) {
+            // A failed alert must not skip the remaining servers or the
+            // baseline write below — otherwise the same stop alerts again
+            // on every tick, forever.
+          }
         }
       }
       await _storage.write(key: _lastStatesKey, value: jsonEncode(currentStates));
     } finally {
-      api.close();
+      if (ownApi) client.close();
     }
   }
 }
