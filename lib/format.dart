@@ -17,17 +17,23 @@ String normalizePanelUrl(String raw) {
   // parses as one query, so every request would go to the panel root.
   final queryOrFragment = url.indexOf(RegExp(r'[?#]'));
   if (queryOrFragment >= 0) url = url.substring(0, queryOrFragment);
-  final schemeEnd = url.indexOf('://') + 3;
-  final pathStart = url.indexOf('/', schemeEnd);
-  final authorityEnd = pathStart < 0 ? url.length : pathStart;
-  var authority = url.substring(schemeEnd, authorityEnd);
-  if (authority.contains('@')) {
-    // The panel is authenticated with the API key header, so a user:pass@
-    // part is a paste mistake — and it would end up in error messages that
-    // echo the request URL. Drop everything up to the last '@'.
-    authority = authority.substring(authority.lastIndexOf('@') + 1);
+  final schemeEnd = url.indexOf('://');
+  if (schemeEnd >= 0) {
+    // Stripping the query can remove the '://' itself ('?https://host'
+    // leaves ''), so only slice an authority that is still there — anything
+    // left is returned for the validator to reject, never a RangeError.
+    final authorityStart = schemeEnd + 3;
+    final pathStart = url.indexOf('/', authorityStart);
+    final authorityEnd = pathStart < 0 ? url.length : pathStart;
+    var authority = url.substring(authorityStart, authorityEnd);
+    if (authority.contains('@')) {
+      // The panel is authenticated with the API key header, so a user:pass@
+      // part is a paste mistake — and it would end up in error messages that
+      // echo the request URL. Drop everything up to the last '@'.
+      authority = authority.substring(authority.lastIndexOf('@') + 1);
+    }
+    url = url.substring(0, authorityStart) + authority + url.substring(authorityEnd);
   }
-  url = url.substring(0, schemeEnd) + authority + url.substring(authorityEnd);
   url = url.replaceFirst(RegExp(r'/+$'), '');
   return url;
 }

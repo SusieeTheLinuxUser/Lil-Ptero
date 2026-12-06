@@ -88,5 +88,12 @@ void main() {
     test('keeps port and IPv6 host while stripping the query', () {
       expect(normalizePanelUrl('https://[::1]:8080/x?y'), 'https://[::1]:8080/x');
     });
+    test('a query that swallows the scheme does not throw, it is rejected by the validator', () {
+      // '?https://host' strips down to '' — must return that (invalid, but a
+      // string), not RangeError from slicing past the missing '://'.
+      expect(normalizePanelUrl('?https://host'), '');
+      expect(normalizePanelUrl('#https://host'), '');
+      expect(normalizePanelUrl('x?https://host'), 'x');
+    });
   });
 }

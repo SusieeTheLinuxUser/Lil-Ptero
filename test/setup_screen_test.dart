@@ -98,6 +98,20 @@ void main() {
     expect(requests, isEmpty);
   });
 
+  testWidgets('a URL whose query swallows the scheme shows the error instead of crashing', (tester) async {
+    final client = listingClient();
+    addTearDown(client.close);
+    await pumpSetup(tester, client: client);
+    await fillForm(tester, url: '?https://panel.example.com', key: 'ptlc_TESTKEY0000');
+
+    await tester.tap(find.text('Connect'));
+    await tester.pump();
+
+    expect(find.text('Enter a valid panel address, e.g. panel.example.com'), findsOneWidget);
+    expect(store, isEmpty);
+    expect(requests, isEmpty);
+  });
+
   testWidgets('an empty key shows the error and saves nothing', (tester) async {
     final client = listingClient();
     addTearDown(client.close);
