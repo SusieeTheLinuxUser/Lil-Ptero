@@ -50,6 +50,7 @@ void main() {
     messenger.setMockMethodCallHandler(service, (call) async {
       calls.add('service.${call.method}');
       if (call.method == 'configure') {
+        calls.add('service.configure.boot=${(call.arguments as Map)['auto_start_on_boot']}');
         if (failConfigure) throw PlatformException(code: 'test_configure_failure');
         if (configureGates.isNotEmpty) await configureGates.removeAt(0).future;
       }
@@ -227,7 +228,7 @@ void main() {
   test('a queued disconnect writes false after a failed in-flight disable rolls back', () async {
     permission(granted: true);
     stored['notifications_enabled'] = 'true';
-    NotificationPrefs.enabled.value = true;
+    await NotificationPrefs.load(); // saved opt-in true, service started, enabled true
     // The in-flight disable hangs in configure; when it fails, its rollback
     // writes the previous 'true' again. The disconnect is queued behind it.
     final gate = Completer<void>();
@@ -244,6 +245,32 @@ void main() {
     expect(writes.last, 'storage.write:notifications_enabled=false');
     expect(stored['notifications_enabled'], 'false');
     expect(NotificationPrefs.enabled.value, isFalse);
+  });
+
+  test('a failed enable after a failed startup start rolls back to the saved opt-in, not the service state',
+      () async {
+    permission(granted: true);
+    stored['notifications_enabled'] = 'true';
+    failStart = true;
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isFalse, reason: 'service state stays off after a failed start');
+    expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in is kept');
+
+    // Toggling on fails again: the rollback must restore the saved 'true' and
+    // boot startup — capturing the service-state false would persist 'false'
+    // and lose the opt-in for every later launch.
+    await expectLater(NotificationPrefs.setEnabled(true), throwsA(isA<PlatformException>()));
+    expect(NotificationPrefs.enabled.value, isFalse, reason: 'stays off after the failed retry');
+    expect(stored['notifications_enabled'], 'true');
+    final bootCalls = calls.where((c) => c.startsWith('service.configure.boot=')).toList();
+    expect(bootCalls, isNotEmpty);
+    expect(bootCalls.last, 'service.configure.boot=true');
+
+    // A later successful retry flips the switch on.
+    failStart = false;
+    expect(await NotificationPrefs.setEnabled(true), isTrue);
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(stored['notifications_enabled'], 'true');
   });
 
   test('a new session accepts opt-ins again after a disconnect shutdown', () async {
