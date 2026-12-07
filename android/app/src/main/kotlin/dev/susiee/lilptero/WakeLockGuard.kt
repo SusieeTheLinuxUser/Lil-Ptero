@@ -8,9 +8,12 @@ import id.flutter.flutter_background_service.BackgroundService
 /// service engine starts ([BackgroundService.runService]) and again in its
 /// boot receiver, and never releases it — while the watcher runs, the CPU
 /// can never suspend and Doze never applies. The lock field is public, so
-/// release it ourselves shortly after every start: the service's own
-/// timers and the watchdog alarm wake the CPU when a poll is due, and the
-/// phone can deep-sleep between polls.
+/// release it ourselves shortly after every start, letting the phone
+/// deep-sleep between polls. Polling still works: in ordinary screen-off
+/// suspend the kernel timer wakes the CPU for each 30 s poll; in deep Doze
+/// app timers defer to maintenance windows, an accepted tradeoff of this
+/// opt-in watcher (the app also prompts for the battery-optimization
+/// exemption, which restores prompt polling) — verify both on a device.
 object WakeLockGuard {
     // Bounded, one-shot retries: a repeating timer would itself keep the
     // CPU awake and defeat the point. The plugin re-takes the lock only when
