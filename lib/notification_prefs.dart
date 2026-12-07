@@ -58,25 +58,37 @@ class NotificationPrefs {
     final savedOn = saved == 'true';
     _savedEnabled = savedOn;
 
-    await BackgroundMonitor.configure(autoStartOnBoot: savedOn);
+    // A revoked notification permission would silently drop every alert, so
+    // neither start nor boot-start the watcher in that case. The saved opt-in
+    // stays, so re-granting the permission in Android settings starts the
+    // watcher on the next launch.
+    var allowed = true;
     if (savedOn) {
       try {
-        // A revoked notification permission would silently drop every alert,
-        // so don't start in that case. The saved opt-in stays, so re-granting
-        // the permission in Android settings starts the watcher next launch.
-        if (await notificationsAllowed()) {
-          await BackgroundMonitor.start();
-          // Flip only once the service actually runs: the switch must not show
-          // on while the watcher is dead. The saved opt-in stays, so the next
-          // launch retries the start.
-          enabled.value = true;
-        } else {
-          enabled.value = false;
-        }
+        allowed = await notificationsAllowed();
+      } catch (_) {
+        allowed = true; // can't tell; keep the previous behavior
+      }
+    }
+    await BackgroundMonitor.configure(autoStartOnBoot: savedOn && allowed);
+    if (savedOn && allowed) {
+      try {
+        await BackgroundMonitor.start();
+        // Flip only once the service actually runs: the switch must not show
+        // on while the watcher is dead. The saved opt-in stays, so the next
+        // launch retries the start.
+        enabled.value = true;
       } catch (_) {
         enabled.value = false;
       }
     } else {
+      // A watcher the plugin respawned before the app opened would keep
+      // running while the switch shows off — stop it.
+      if (savedOn) {
+        try {
+          await BackgroundMonitor.stop();
+        } catch (_) {}
+      }
       enabled.value = false;
     }
   }
@@ -93,6 +105,45 @@ class NotificationPrefs {
             .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
             ?.areNotificationsEnabled() ??
         true;
+  }
+
+  /// Stops the watcher because the notification permission was revoked, without
+  /// touching the saved opt-in: re-granting the permission in Android settings
+  /// starts the watcher again on the next launch. Boot start is disabled while
+  /// the permission is denied, because the plugin's BootReceiver restarts the
+  /// service without checking it. Serialized with [setEnabled] through the same
+  /// queue; never throws.
+  static Future<void> stopForRevokedPermission() {
+    final result = (_pending ??= Future.value(false)).then((_) => _stopForRevokedPermission());
+    _pending = result.then((_) => false, onError: (_) => false);
+    return result;
+  }
+
+  static Future<void> _stopForRevokedPermission() async {
+    try {
+      await BackgroundMonitor.configure(autoStartOnBoot: false);
+    } catch (_) {}
+    try {
+      await BackgroundMonitor.stop();
+    } catch (_) {}
+    enabled.value = false;
+  }
+
+  /// Resume-time check: stops the watcher (without clearing the saved opt-in)
+  /// when it is on but the notification permission has been revoked, so its
+  /// alerts would be silently dropped. Returns true when it stopped the
+  /// watcher, so the UI can hint.
+  static Future<bool> stopIfPermissionRevoked() async {
+    if (!enabled.value) return false;
+    final bool allowed;
+    try {
+      allowed = await notificationsAllowed();
+    } catch (_) {
+      return false; // can't tell; leave the switch alone
+    }
+    if (allowed) return false;
+    await stopForRevokedPermission();
+    return true;
   }
 
   /// Returns false (and stays off) when turning on is refused because the

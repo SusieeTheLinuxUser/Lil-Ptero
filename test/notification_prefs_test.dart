@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pterodactyl_mobile/main.dart';
 import 'package:pterodactyl_mobile/notification_prefs.dart';
 
 void main() {
@@ -13,6 +15,7 @@ void main() {
   const storage = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
   const service = MethodChannel('id.flutter/background_service/android/method', JSONMethodCodec());
   const serviceEvents = EventChannel('id.flutter/background_service/android/event', JSONMethodCodec());
+  const wakeLock = MethodChannel('dev.susiee.lilptero/wake_lock');
 
   late List<String> calls; // every plugin call, prefixed by channel
   late Map<String, String> stored; // the "secure storage" contents
@@ -67,8 +70,12 @@ void main() {
       calls.add('notifications.${call.method}');
       return true;
     });
+    messenger.setMockMethodCallHandler(wakeLock, (call) async {
+      calls.add('wake_lock.${call.method}');
+      return null;
+    });
     addTearDown(() {
-      for (final channel in [notifications, storage, service]) {
+      for (final channel in [notifications, storage, service, wakeLock]) {
         messenger.setMockMethodCallHandler(channel, null);
       }
       messenger.setMockStreamHandler(serviceEvents, null);
@@ -113,7 +120,8 @@ void main() {
     expect(calls, containsAllInOrder(['service.configure', 'service.start']));
   });
 
-  test('a saved true with the notification permission revoked loads as off and starts nothing', () async {
+  test('a saved true with the notification permission revoked loads as off, boot-start off and starts nothing',
+      () async {
     stored['notifications_enabled'] = 'true';
     messenger.setMockMethodCallHandler(notifications, (call) async {
       calls.add('notifications.${call.method}');
@@ -126,6 +134,75 @@ void main() {
     expect(stored['notifications_enabled'], 'true',
         reason: 'the saved opt-in stays, so re-granting the permission starts it on the next launch');
     expect(calls.where((c) => c.startsWith('service.start')), isEmpty);
+    expect(calls, contains('service.configure.boot=false'),
+        reason: "the plugin's BootReceiver restarts the service without checking the permission");
+  });
+
+  test('starting the watcher asks the platform side to release the plugin wakelock', () async {
+    stored['notifications_enabled'] = 'true';
+    await NotificationPrefs.load();
+    expect(calls, contains('service.start'));
+    expect(calls, contains('wake_lock.releasePluginLock'),
+        reason: 'the in-app release path must fire on every start, or the lock is held for the process lifetime');
+  });
+
+  test('the resume check stops a revoked watcher without clearing the saved opt-in and re-grant restarts it',
+      () async {
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true; // the watcher is running
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      if (call.method == 'areNotificationsEnabled') return false;
+      return true;
+    });
+
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isTrue);
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(stored['notifications_enabled'], 'true',
+        reason: 'revocation must not persist off — only an explicit switch-off or Disconnect may');
+    expect(calls, contains('service.configure.boot=false'));
+
+    // Permission re-granted in Android settings: the next launch restarts
+    // the watcher on the saved opt-in.
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      return true;
+    });
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(calls, contains('service.start'));
+    expect(calls, contains('service.configure.boot=true'));
+  });
+
+  test('the resume check leaves an allowed or stopped watcher alone', () async {
+    permission(granted: true); // areNotificationsEnabled -> true as well
+    NotificationPrefs.enabled.value = true;
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isFalse);
+    expect(NotificationPrefs.enabled.value, isTrue);
+
+    NotificationPrefs.enabled.value = false;
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isFalse);
+  });
+
+  testWidgets('an app resume with the permission revoked stops the watcher and shows a hint', (tester) async {
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true; // the watcher is running
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      if (call.method == 'areNotificationsEnabled') return false;
+      return true;
+    });
+    await tester.pumpWidget(const PterodactylMobileApp());
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in survives revocation');
+    expect(
+      find.text('Notifications were disabled in Android settings, so the server watcher was turned off.'),
+      findsOneWidget,
+    );
   });
 
   test('a saved true whose service start fails loads as off, keeps the saved opt-in and does not throw',

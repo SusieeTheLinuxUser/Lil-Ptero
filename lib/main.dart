@@ -25,8 +25,42 @@ void main() async {
   });
 }
 
-class PterodactylMobileApp extends StatelessWidget {
+class PterodactylMobileApp extends StatefulWidget {
   const PterodactylMobileApp({super.key});
+
+  @override
+  State<PterodactylMobileApp> createState() => _PterodactylMobileAppState();
+}
+
+class _PterodactylMobileAppState extends State<PterodactylMobileApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The notification permission can be revoked in Android settings while the
+    // app is away. On every resume (not only on the Settings screen), stop the
+    // watcher — without clearing the saved opt-in — if its alerts would
+    // otherwise be silently dropped.
+    if (state != AppLifecycleState.resumed) return;
+    NotificationPrefs.stopIfPermissionRevoked().then((stopped) {
+      if (!stopped) return;
+      updateScaffoldMessengerKey.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text('Notifications were disabled in Android settings, so the server watcher was turned off.'),
+        ),
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

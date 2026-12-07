@@ -66,7 +66,8 @@ void main() {
     await tester.pump();
   }
 
-  test('a failed check does not stamp the 24h timer', () async {
+  testWidgets('a failed check does not stamp the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => throw http.ClientException('offline')),
     );
@@ -74,14 +75,16 @@ void main() {
     expect(store.containsKey(lastCheckKey), isFalse);
   });
 
-  test('an unreadable 200 body does not stamp the 24h timer', () async {
+  testWidgets('an unreadable 200 body does not stamp the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response('<html>error</html>', 200)),
     );
     expect(store.containsKey(lastCheckKey), isFalse);
   });
 
-  test('an HTTP error does not stamp the 24h timer', () async {
+  testWidgets('an HTTP error does not stamp the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response('boom', 500)),
     );
