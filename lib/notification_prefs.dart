@@ -112,7 +112,10 @@ class NotificationPrefs {
   /// starts the watcher again on the next launch. Boot start is disabled while
   /// the permission is denied, because the plugin's BootReceiver restarts the
   /// service without checking it. Serialized with [setEnabled] through the same
-  /// queue; never throws.
+  /// queue. The switch flips and the call reports success only after both
+  /// BackgroundMonitor wrapper calls succeed, so a failed cleanup stays
+  /// retryable (the next resume runs it again) instead of leaving the watcher
+  /// running behind an off switch; the error then propagates to the caller.
   static Future<void> stopForRevokedPermission() {
     final result = (_pending ??= Future.value(false)).then((_) => _stopForRevokedPermission());
     _pending = result.then((_) => false, onError: (_) => false);
@@ -120,19 +123,16 @@ class NotificationPrefs {
   }
 
   static Future<void> _stopForRevokedPermission() async {
-    try {
-      await BackgroundMonitor.configure(autoStartOnBoot: false);
-    } catch (_) {}
-    try {
-      await BackgroundMonitor.stop();
-    } catch (_) {}
+    await BackgroundMonitor.configure(autoStartOnBoot: false);
+    await BackgroundMonitor.stop();
     enabled.value = false;
   }
 
   /// Resume-time check: stops the watcher (without clearing the saved opt-in)
   /// when it is on but the notification permission has been revoked, so its
-  /// alerts would be silently dropped. Returns true when it stopped the
-  /// watcher, so the UI can hint.
+  /// alerts would be silently dropped. Returns true only when the watcher was
+  /// actually stopped, so the UI can hint; a failed cleanup returns false and
+  /// is retried on the next resume.
   static Future<bool> stopIfPermissionRevoked() async {
     if (!enabled.value) return false;
     final bool allowed;
@@ -142,7 +142,11 @@ class NotificationPrefs {
       return false; // can't tell; leave the switch alone
     }
     if (allowed) return false;
-    await stopForRevokedPermission();
+    try {
+      await stopForRevokedPermission();
+    } catch (_) {
+      return false; // cleanup incomplete — retryable on the next resume
+    }
     return true;
   }
 

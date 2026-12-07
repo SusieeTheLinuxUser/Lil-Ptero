@@ -9,11 +9,14 @@ import id.flutter.flutter_background_service.BackgroundService
 /// boot receiver, and never releases it — while the watcher runs, the CPU
 /// can never suspend and Doze never applies. The lock field is public, so
 /// release it ourselves shortly after every start, letting the phone
-/// deep-sleep between polls. Polling still works: in ordinary screen-off
-/// suspend the kernel timer wakes the CPU for each 30 s poll; in deep Doze
-/// app timers defer to maintenance windows, an accepted tradeoff of this
-/// opt-in watcher (the app also prompts for the battery-optimization
-/// exemption, which restores prompt polling) — verify both on a device.
+/// deep-sleep between polls. A suspended CPU does not run the 30 s poll
+/// timer (Dart's Android event-loop timers are not wakeup sources), so each
+/// poll waits for the next wake event while the phone is suspended; deep
+/// Doze defers polls further. The battery-optimization exemption lifts Doze
+/// restrictions but does not by itself wake a suspended CPU. Whether to add
+/// a wake-capable scheduler (e.g. a setAndAllowWhileIdle alarm) is a maintainer
+/// decision — a repeating 30 s wakeup alarm would itself block deep sleep,
+/// the thing this release restores. Verify actual poll timing on a device.
 object WakeLockGuard {
     // Bounded, one-shot retries: a repeating timer would itself keep the
     // CPU awake and defeat the point. The plugin re-takes the lock only when

@@ -24,6 +24,7 @@ void main() {
   var failWrites = false; // simulate a failing secure-storage write
   var failConfigure = false; // simulate the background service rejecting configure()
   var failStart = false; // simulate the background service refusing start()
+  var serviceRunning = false; // what isServiceRunning reports
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -35,6 +36,7 @@ void main() {
     failWrites = false;
     failConfigure = false;
     failStart = false;
+    serviceRunning = false;
     NotificationPrefs.resetQueue();
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = call.arguments as Map?;
@@ -61,7 +63,7 @@ void main() {
         if (failStart) throw PlatformException(code: 'test_start_failure');
         if (startGates.isNotEmpty) await startGates.removeAt(0).future;
       }
-      return call.method == 'isServiceRunning' ? false : true;
+      return call.method == 'isServiceRunning' ? serviceRunning : true;
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
     // Default: notifications are allowed (areNotificationsEnabled -> true);
@@ -123,6 +125,7 @@ void main() {
   test('a saved true with the notification permission revoked loads as off, boot-start off and starts nothing',
       () async {
     stored['notifications_enabled'] = 'true';
+    serviceRunning = true; // the plugin respawned the watcher before the app opened
     messenger.setMockMethodCallHandler(notifications, (call) async {
       calls.add('notifications.${call.method}');
       if (call.method == 'areNotificationsEnabled') return false;
@@ -136,6 +139,8 @@ void main() {
     expect(calls.where((c) => c.startsWith('service.start')), isEmpty);
     expect(calls, contains('service.configure.boot=false'),
         reason: "the plugin's BootReceiver restarts the service without checking the permission");
+    expect(calls, contains('service.sendData'),
+        reason: 'stopService is invoked through sendData, so the running watcher is actually stopped');
   });
 
   test('starting the watcher asks the platform side to release the plugin wakelock', () async {
@@ -150,6 +155,7 @@ void main() {
       () async {
     stored['notifications_enabled'] = 'true';
     NotificationPrefs.enabled.value = true; // the watcher is running
+    serviceRunning = true;
     messenger.setMockMethodCallHandler(notifications, (call) async {
       calls.add('notifications.${call.method}');
       if (call.method == 'areNotificationsEnabled') return false;
@@ -161,6 +167,7 @@ void main() {
     expect(stored['notifications_enabled'], 'true',
         reason: 'revocation must not persist off — only an explicit switch-off or Disconnect may');
     expect(calls, contains('service.configure.boot=false'));
+    expect(calls, contains('service.sendData'), reason: 'the running watcher is stopped via stopService');
 
     // Permission re-granted in Android settings: the next launch restarts
     // the watcher on the saved opt-in.
@@ -168,10 +175,34 @@ void main() {
       calls.add('notifications.${call.method}');
       return true;
     });
+    serviceRunning = false; // the stopped service no longer reports running
     await NotificationPrefs.load();
     expect(NotificationPrefs.enabled.value, isTrue);
     expect(calls, contains('service.start'));
     expect(calls, contains('service.configure.boot=true'));
+  });
+
+  test('a failed cleanup during revocation keeps the watcher on and retryable', () async {
+    stored['notifications_enabled'] = 'true';
+    NotificationPrefs.enabled.value = true; // the watcher is running
+    serviceRunning = true;
+    failConfigure = true; // configure() rejects, so the cleanup cannot complete
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      if (call.method == 'areNotificationsEnabled') return false;
+      return true;
+    });
+
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isFalse,
+        reason: 'cleanup did not complete, so it must stay retryable, not report success');
+    expect(NotificationPrefs.enabled.value, isTrue,
+        reason: 'the switch must not show off while the watcher still runs');
+
+    // Next resume with the channel healthy again: the cleanup completes.
+    failConfigure = false;
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isTrue);
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in is never cleared here');
   });
 
   test('the resume check leaves an allowed or stopped watcher alone', () async {
@@ -187,6 +218,7 @@ void main() {
   testWidgets('an app resume with the permission revoked stops the watcher and shows a hint', (tester) async {
     stored['notifications_enabled'] = 'true';
     NotificationPrefs.enabled.value = true; // the watcher is running
+    serviceRunning = true;
     messenger.setMockMethodCallHandler(notifications, (call) async {
       calls.add('notifications.${call.method}');
       if (call.method == 'areNotificationsEnabled') return false;
