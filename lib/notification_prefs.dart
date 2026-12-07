@@ -138,22 +138,31 @@ class NotificationPrefs {
     await BackgroundMonitor.configure(autoStartOnBoot: false);
     await BackgroundMonitor.stop();
     enabled.value = false;
+    _startupStopPending = false; // the watcher is stopped; no cleanup pending
   }
 
   /// Resume-time check: stops the watcher (without clearing the saved opt-in)
   /// when it is on but the notification permission has been revoked, so its
   /// alerts would be silently dropped. Also retries a startup stop that
-  /// failed while the switch already shows off. Returns true only when the
-  /// watcher was actually stopped, so the UI can hint; a failed cleanup
-  /// returns false and is retried on the next resume.
-  static Future<bool> stopIfPermissionRevoked() async {
+  /// failed while the switch already shows off. Serialized with [setEnabled]
+  /// and [stopForRevokedPermission] through the same queue, and the pending
+  /// flag is rechecked inside the queued operation, so an opt-in that
+  /// succeeds first clears it and cannot be overridden by a queued retry.
+  /// Returns true only when the watcher was actually stopped, so the UI can
+  /// hint; a failed cleanup returns false and is retried on the next resume.
+  static Future<bool> stopIfPermissionRevoked() {
+    final result = (_pending ??= Future.value(false)).then((_) => _stopIfPermissionRevoked());
+    _pending = result.then((_) => false, onError: (_) => false);
+    return result;
+  }
+
+  static Future<bool> _stopIfPermissionRevoked() async {
     if (_startupStopPending) {
       try {
-        await stopForRevokedPermission();
+        await _stopForRevokedPermission();
       } catch (_) {
         return false; // still pending; retried on the next resume
       }
-      _startupStopPending = false;
       return true;
     }
     if (!enabled.value) return false;
@@ -165,7 +174,7 @@ class NotificationPrefs {
     }
     if (allowed) return false;
     try {
-      await stopForRevokedPermission();
+      await _stopForRevokedPermission();
     } catch (_) {
       return false; // cleanup incomplete — retryable on the next resume
     }
@@ -215,6 +224,10 @@ class NotificationPrefs {
     }
     _savedEnabled = value;
     enabled.value = value;
+    // An explicit successful transition supersedes any pending startup
+    // cleanup: the watcher is in a known state now, so a queued resume retry
+    // must not stop it again.
+    _startupStopPending = false;
     return true;
   }
 

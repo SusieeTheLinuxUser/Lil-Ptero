@@ -143,6 +143,10 @@ class BackgroundMonitor {
   static Future<void> stop() async {
     final service = FlutterBackgroundService();
     if (await service.isRunning()) service.invoke('stopService');
+    // The repeating non-wakeup release alarm is only needed while the watcher
+    // runs; cancel it so no alarm delivery restarts the process to release a
+    // nonexistent lock. Best effort: stopping must not fail because of this.
+    _wakeLockChannel.invokeMethod('cancelReleaseAlarm').catchError((Object _) => null);
   }
 
   /// One poll pass. [api] is injectable for tests; a created client is closed

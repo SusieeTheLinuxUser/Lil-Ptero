@@ -174,6 +174,8 @@ void main() {
         reason: 'revocation must not persist off — only an explicit switch-off or Disconnect may');
     expect(calls, contains('service.configure.boot=false'));
     expect(calls, contains('service.sendData'), reason: 'the running watcher is stopped via stopService');
+    expect(calls, contains('wake_lock.cancelReleaseAlarm'),
+        reason: 'the repeating release alarm is canceled when the watcher stops');
 
     // Permission re-granted in Android settings: the next launch restarts
     // the watcher on the saved opt-in.
@@ -233,6 +235,35 @@ void main() {
     expect(await NotificationPrefs.stopIfPermissionRevoked(), isTrue);
     expect(calls, contains('service.sendData'), reason: 'the retried cleanup sends stopService');
     expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in is preserved throughout');
+  });
+
+  test('a successful opt-in supersedes pending startup cleanup on the next resume', () async {
+    stored['notifications_enabled'] = 'true';
+    serviceRunning = true;
+    failServiceQuery = true; // the startup stop fails
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      if (call.method == 'areNotificationsEnabled') return false; // revoked at startup
+      return true;
+    });
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isFalse, reason: 'cleanup still failing');
+
+    // Permission re-granted and the user explicitly opts in: the watcher starts.
+    permission(granted: true); // areNotificationsEnabled -> true now too
+    failServiceQuery = false;
+    serviceRunning = false;
+    expect(await NotificationPrefs.setEnabled(true), isTrue);
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(calls, contains('service.start'));
+
+    // The next resume must not stop the freshly started watcher or show the hint.
+    final stopsBefore = calls.where((c) => c == 'service.sendData').length;
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isFalse);
+    expect(NotificationPrefs.enabled.value, isTrue, reason: 'the opt-in superseded the pending cleanup');
+    expect(calls.where((c) => c == 'service.sendData').length, stopsBefore,
+        reason: 'no stop is sent on resume after a successful opt-in');
   });
 
   test('the resume check leaves an allowed or stopped watcher alone', () async {

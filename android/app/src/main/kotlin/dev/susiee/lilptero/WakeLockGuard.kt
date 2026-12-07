@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import id.flutter.flutter_background_service.BackgroundService
+import id.flutter.flutter_background_service.Config
 
 /// flutter_background_service takes a static partial wakelock when its
 /// service engine starts ([BackgroundService.runService]) and again in its
@@ -33,6 +34,9 @@ object WakeLockGuard {
     // the window above. A repeating NON-wakeup alarm covers that at zero
     // wake cost: RTC alarms never wake a suspended CPU, they fire on the next
     // natural wake, and releaseNow() is a no-op when the lock isn't held.
+    // It is armed only while the watcher is enabled (see scheduleReleases)
+    // and canceled when the watcher stops, so no alarm delivery restarts the
+    // process just to release a nonexistent lock.
     private const val respawnPollMs = 5 * 60 * 1000L
 
     fun releaseNow() {
@@ -47,29 +51,48 @@ object WakeLockGuard {
         }
     }
 
-    /// Drops the plugin's wakelock now, again over the next few minutes, and
-    /// on every later non-wakeup alarm. Called from [LilPteroApplication.onCreate]
-    /// (every cold start: boot, watchdog respawn) and from the wake_lock
-    /// method channel after each in-app service start.
+    /// Drops the plugin's wakelock now and again over the next few minutes,
+    /// plus on every later non-wakeup alarm while the watcher is enabled.
+    /// Called from [LilPteroApplication.onCreate] (every cold start: boot,
+    /// watchdog respawn) and from the wake_lock method channel after each
+    /// in-app service start.
     fun scheduleReleases(context: Context) {
         releaseNow()
         val handler = Handler(Looper.getMainLooper())
         for (delay in releaseDelaysMs) {
             handler.postDelayed({ releaseNow() }, delay)
         }
+        // The boot-start flag mirrors the saved opt-in (configure() keeps it
+        // in sync), so this arms the alarm exactly while the watcher is on.
+        if (Config(context).isAutoStartOnBoot()) {
+            armReleaseAlarm(context)
+        }
+    }
+
+    /// Cancels the repeating release alarm. Called through the wake_lock
+    /// method channel when the watcher stops.
+    fun cancelReleaseAlarm(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, WakeLockReleaseReceiver::class.java)
-        val pending = PendingIntent.getBroadcast(
-            context,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        alarmManager.cancel(releaseAlarmPendingIntent(context))
+    }
+
+    private fun armReleaseAlarm(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.setRepeating(
             AlarmManager.RTC,
             System.currentTimeMillis() + respawnPollMs,
             respawnPollMs,
-            pending,
+            releaseAlarmPendingIntent(context),
+        )
+    }
+
+    private fun releaseAlarmPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, WakeLockReleaseReceiver::class.java)
+        return PendingIntent.getBroadcast(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 }
