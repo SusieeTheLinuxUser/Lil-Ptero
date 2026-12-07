@@ -61,6 +61,12 @@ void main() {
       return call.method == 'isServiceRunning' ? false : true;
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
+    // Default: notifications are allowed (areNotificationsEnabled -> true);
+    // permission() overrides this for the tests that care.
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      return true;
+    });
     addTearDown(() {
       for (final channel in [notifications, storage, service]) {
         messenger.setMockMethodCallHandler(channel, null);
@@ -105,6 +111,21 @@ void main() {
     await NotificationPrefs.load();
     expect(NotificationPrefs.enabled.value, isTrue);
     expect(calls, containsAllInOrder(['service.configure', 'service.start']));
+  });
+
+  test('a saved true with the notification permission revoked loads as off and starts nothing', () async {
+    stored['notifications_enabled'] = 'true';
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      if (call.method == 'areNotificationsEnabled') return false;
+      return true;
+    });
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isFalse,
+        reason: 'every alert would be silently dropped, so the watcher must not run');
+    expect(stored['notifications_enabled'], 'true',
+        reason: 'the saved opt-in stays, so re-granting the permission starts it on the next launch');
+    expect(calls.where((c) => c.startsWith('service.start')), isEmpty);
   });
 
   test('a saved true whose service start fails loads as off, keeps the saved opt-in and does not throw',

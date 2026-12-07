@@ -7,14 +7,62 @@ import '../theme_prefs.dart';
 import '../update_prefs.dart';
 import 'setup_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   final Credentials credentials;
   const SettingsScreen({super.key, required this.credentials});
 
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   String get _maskedKey {
-    final key = credentials.apiKey;
+    final key = widget.credentials.apiKey;
     if (key.length <= 8) return '••••••••';
     return '${key.substring(0, 4)}••••••••${key.substring(key.length - 4)}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkRevokedPermission();
+  }
+
+  /// The notification permission can be revoked in Android settings while the
+  /// watcher is on; every stop/crash alert would then be silently dropped, so
+  /// turn the watcher off and say so.
+  Future<void> _checkRevokedPermission() async {
+    if (!NotificationPrefs.enabled.value) return;
+    final bool allowed;
+    try {
+      allowed = await NotificationPrefs.notificationsAllowed();
+    } catch (_) {
+      return; // can't tell; leave the switch alone
+    }
+    if (allowed || !mounted) return;
+    try {
+      await NotificationPrefs.setEnabled(false);
+    } catch (_) {
+      if (mounted) _showSaveFailed(context);
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Notifications were disabled in Android settings, so the server watcher was turned off.'),
+      ),
+    );
   }
 
   Future<void> _disconnect(BuildContext context) async {
@@ -58,7 +106,7 @@ class SettingsScreen extends StatelessWidget {
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         children: [
-          ListTile(title: const Text('Panel URL'), subtitle: Text(credentials.panelUrl)),
+          ListTile(title: const Text('Panel URL'), subtitle: Text(widget.credentials.panelUrl)),
           ListTile(title: const Text('API Key'), subtitle: Text(_maskedKey)),
           const Divider(),
           const Padding(

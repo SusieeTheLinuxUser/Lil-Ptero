@@ -61,17 +61,38 @@ class NotificationPrefs {
     await BackgroundMonitor.configure(autoStartOnBoot: savedOn);
     if (savedOn) {
       try {
-        await BackgroundMonitor.start();
-        // Flip only once the service actually runs: the switch must not show
-        // on while the watcher is dead. The saved opt-in stays, so the next
-        // launch retries the start.
-        enabled.value = true;
+        // A revoked notification permission would silently drop every alert,
+        // so don't start in that case. The saved opt-in stays, so re-granting
+        // the permission in Android settings starts the watcher next launch.
+        if (await notificationsAllowed()) {
+          await BackgroundMonitor.start();
+          // Flip only once the service actually runs: the switch must not show
+          // on while the watcher is dead. The saved opt-in stays, so the next
+          // launch retries the start.
+          enabled.value = true;
+        } else {
+          enabled.value = false;
+        }
       } catch (_) {
         enabled.value = false;
       }
     } else {
       enabled.value = false;
     }
+  }
+
+  /// Whether Android currently lets this app post notifications. True on
+  /// Android 12 and older, where there is no runtime permission (the plugin
+  /// returns null there).
+  static Future<bool> notificationsAllowed() async {
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(
+      settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+    );
+    return await plugin
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.areNotificationsEnabled() ??
+        true;
   }
 
   /// Returns false (and stays off) when turning on is refused because the

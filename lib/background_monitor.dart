@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'secure_storage.dart';
@@ -96,6 +97,7 @@ class BackgroundMonitor {
   static const _pollInterval = Duration(seconds: 30);
   static const _storage = appSecureStorage;
   static const _lastStatesKey = 'background_monitor_last_states';
+  static const _wakeLockChannel = MethodChannel('dev.susiee.lilptero/wake_lock');
   static const _channel = AndroidNotificationDetails(
     'server_status',
     'Server status',
@@ -130,6 +132,12 @@ class BackgroundMonitor {
     if (!await service.isRunning() && !await service.startService()) {
       throw StateError('Background service did not start');
     }
+    // The plugin takes a partial wakelock when the service engine starts and
+    // never releases it. startService() can return before the engine has
+    // taken the lock, so the platform side releases it again over the next
+    // few minutes (cold starts are covered by LilPteroApplication). Best
+    // effort: monitoring must not fail because of this.
+    _wakeLockChannel.invokeMethod('releasePluginLock').catchError((Object _) => null);
   }
 
   static Future<void> stop() async {

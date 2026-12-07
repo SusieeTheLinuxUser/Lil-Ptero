@@ -26,6 +26,7 @@ void main() {
   late List<String> serviceCalls; // every background-service plugin call
   var serviceRunning = false; // what the service channel reports
   var notificationsGranted = true; // the answer to requestNotificationsPermission
+  var notificationsEnabled = true; // the answer to areNotificationsEnabled
   var failStorageWrites = false; // simulate a failing secure-storage write
   var failStorageDeletes = false; // simulate credential removal failing
   var failConfigure = false; // simulate the background service rejecting configure()
@@ -38,6 +39,7 @@ void main() {
     serviceCalls = [];
     serviceRunning = false;
     notificationsGranted = true;
+    notificationsEnabled = true;
     failStorageWrites = false;
     failStorageDeletes = false;
     failConfigure = false;
@@ -92,8 +94,10 @@ void main() {
       }
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
-    messenger.setMockMethodCallHandler(notifications, (call) async =>
-        call.method == 'requestNotificationsPermission' ? notificationsGranted : true);
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      if (call.method == 'areNotificationsEnabled') return notificationsEnabled;
+      return call.method == 'requestNotificationsPermission' ? notificationsGranted : true;
+    });
     messenger.setMockMethodCallHandler(battery, (call) async => true);
     addTearDown(() {
       for (final channel in [notifications, storage, service, battery]) {
@@ -192,6 +196,25 @@ void main() {
     expect(find.text('Allow notifications for Pterodactyl Mobile in Android settings first.'),
         findsOneWidget);
     expect(find.text('Disable battery optimization'), findsNothing);
+  });
+
+  testWidgets('a notification permission revoked in Android settings turns the watcher off on resume',
+      (tester) async {
+    NotificationPrefs.enabled.value = true; // the watcher is running
+    serviceRunning = true;
+    notificationsEnabled = false; // revoked in Android settings while the app was away
+    await pumpSettings(tester);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(store['notifications_enabled'], 'false');
+    expect(serviceCalls, contains('sendData'), reason: 'stop is invoked through sendData');
+    expect(
+      find.text('Notifications were disabled in Android settings, so the server watcher was turned off.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a failed save keeps the update switch on, stores nothing and shows a SnackBar',

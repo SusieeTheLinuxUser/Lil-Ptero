@@ -17,7 +17,12 @@ void main() async {
   });
   runApp(const PterodactylMobileApp());
   // Fire-and-forget: silent on any failure, gated to once per 24h inside.
-  UpdatePrefs.maybeCheckAndNotify().catchError((Object _) {});
+  // Wait for the first frame first: the check can finish before MaterialApp
+  // has built, and a banner shown then would be dropped (and not retried
+  // for 24h) because the scaffold messenger doesn't exist yet.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    UpdatePrefs.maybeCheckAndNotify().catchError((Object _) {});
+  });
 }
 
 class PterodactylMobileApp extends StatelessWidget {
@@ -64,6 +69,11 @@ class _StartupGateState extends State<_StartupGate> {
       _loadFailed = true;
       try {
         await Credentials.reset();
+        // NotificationPrefs.load() may already have started the watcher on
+        // the saved opt-in before the login turned out unreadable; stop it
+        // again (and latch the shutdown until a fresh login) so it doesn't
+        // keep polling — and failing — with no credentials.
+        await NotificationPrefs.disableForDisconnect();
       } catch (_) {}
       return null;
     }
