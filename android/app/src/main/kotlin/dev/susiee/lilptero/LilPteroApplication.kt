@@ -9,6 +9,6 @@ import android.app.Application
 class LilPteroApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        WakeLockGuard.scheduleReleases()
+        WakeLockGuard.scheduleReleases(this)
     }
 }

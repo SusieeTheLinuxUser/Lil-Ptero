@@ -56,7 +56,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.susiee.lilptero/wake_lock")
             .setMethodCallHandler { call, result ->
                 if (call.method != "releasePluginLock") return@setMethodCallHandler result.notImplemented()
-                WakeLockGuard.scheduleReleases()
+                WakeLockGuard.scheduleReleases(this)
                 result.success(null)
             }
     }

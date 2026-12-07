@@ -73,6 +73,12 @@
             android:exported="false"
             tools:node="merge"
             tools:replace="android:exported" />
+        <!-- Fires on WakeLockGuard's repeating non-wakeup alarm to release the
+             background-service plugin's wakelock again after a watchdog respawn
+             re-took it. Only this app's own PendingIntent targets it. -->
+        <receiver
+            android:name=".WakeLockReleaseReceiver"
+            android:exported="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

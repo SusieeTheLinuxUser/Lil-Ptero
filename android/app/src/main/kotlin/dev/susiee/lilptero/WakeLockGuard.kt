@@ -1,5 +1,10 @@
 package dev.susiee.lilptero
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import id.flutter.flutter_background_service.BackgroundService
@@ -8,23 +13,29 @@ import id.flutter.flutter_background_service.BackgroundService
 /// service engine starts ([BackgroundService.runService]) and again in its
 /// boot receiver, and never releases it — while the watcher runs, the CPU
 /// can never suspend and Doze never applies. The lock field is public, so
-/// release it ourselves shortly after every start, letting the phone
-/// deep-sleep between polls. A suspended CPU does not run the 30 s poll
-/// timer (Dart's Android event-loop timers are not wakeup sources), so each
-/// poll waits for the next wake event while the phone is suspended; deep
-/// Doze defers polls further. The battery-optimization exemption lifts Doze
-/// restrictions but does not by itself wake a suspended CPU. Whether to add
-/// a wake-capable scheduler (e.g. a setAndAllowWhileIdle alarm) is a maintainer
-/// decision — a repeating 30 s wakeup alarm would itself block deep sleep,
-/// the thing this release restores. Verify actual poll timing on a device.
+/// release it ourselves after every start, letting the phone deep-sleep
+/// between polls. A suspended CPU does not run the 30 s poll timer (Dart's
+/// Android event-loop timers are not wakeup sources), so each poll waits for
+/// the next wake event while the phone is suspended; deep Doze defers polls
+/// further. The battery-optimization exemption lifts Doze restrictions but
+/// does not by itself wake a suspended CPU. Whether to add a wake-capable
+/// scheduler (e.g. a setAndAllowWhileIdle alarm) is a maintainer decision —
+/// a repeating 30 s wakeup alarm would itself block deep sleep, the thing
+/// this release restores. Verify actual poll timing on a device.
 object WakeLockGuard {
-    // Bounded, one-shot retries: a repeating timer would itself keep the
-    // CPU awake and defeat the point. The plugin re-takes the lock only when
-    // its engine (re)starts, which always happens within seconds of a
-    // process start or a service start.
+    // Bounded, one-shot retries after a known start trigger: startService()
+    // can return before the plugin's engine has taken the lock, so release
+    // again over the next few minutes.
     private val releaseDelaysMs = longArrayOf(2000, 5000, 10000, 20000, 40000, 80000, 160000)
 
-    private fun releaseNow() {
+    // The watchdog can also respawn the service in an already-running process
+    // at any time (service killed, process alive), re-taking the lock outside
+    // the window above. A repeating NON-wakeup alarm covers that at zero
+    // wake cost: RTC alarms never wake a suspended CPU, they fire on the next
+    // natural wake, and releaseNow() is a no-op when the lock isn't held.
+    private const val respawnPollMs = 5 * 60 * 1000L
+
+    fun releaseNow() {
         val lock = BackgroundService.lockStatic ?: return
         try {
             // The boot receiver and the service can each have taken a
@@ -36,16 +47,37 @@ object WakeLockGuard {
         }
     }
 
-    /// Drops the plugin's wakelock now and again over the next few minutes.
-    /// Called from [LilPteroApplication.onCreate] (every cold start: boot,
-    /// watchdog respawn) and from the wake_lock method channel after each
-    /// in-app service start, which may run before the plugin has taken the
-    /// lock — hence the retries.
-    fun scheduleReleases() {
+    /// Drops the plugin's wakelock now, again over the next few minutes, and
+    /// on every later non-wakeup alarm. Called from [LilPteroApplication.onCreate]
+    /// (every cold start: boot, watchdog respawn) and from the wake_lock
+    /// method channel after each in-app service start.
+    fun scheduleReleases(context: Context) {
         releaseNow()
         val handler = Handler(Looper.getMainLooper())
         for (delay in releaseDelaysMs) {
             handler.postDelayed({ releaseNow() }, delay)
         }
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, WakeLockReleaseReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        alarmManager.setRepeating(
+            AlarmManager.RTC,
+            System.currentTimeMillis() + respawnPollMs,
+            respawnPollMs,
+            pending,
+        )
+    }
+}
+
+/// Fires on [WakeLockGuard]'s repeating non-wakeup alarm, releasing the
+/// plugin's wakelock again in case a watchdog respawn re-took it.
+class WakeLockReleaseReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        WakeLockGuard.releaseNow()
     }
 }

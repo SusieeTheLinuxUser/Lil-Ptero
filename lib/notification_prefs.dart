@@ -34,6 +34,12 @@ class NotificationPrefs {
   /// opt-in (and boot startup) would be lost for good.
   static bool _savedEnabled = false;
 
+  /// True when the startup path had to stop a respawned watcher (revoked
+  /// notification permission) but that stop failed: the switch already shows
+  /// off, yet the watcher may still be running, so [stopIfPermissionRevoked]
+  /// retries the cleanup on every resume until it succeeds.
+  static bool _startupStopPending = false;
+
   /// A successful login begins a new session: opt-ins are accepted again.
   static void newSession() => _shutdown = false;
 
@@ -48,12 +54,14 @@ class NotificationPrefs {
   @visibleForTesting
   static void resetQueue() {
     _pending = null;
+    _startupStopPending = false;
     _shutdown = false;
     _savedEnabled = false;
   }
 
   static Future<void> load() async {
     _shutdown = false; // an app start is a new session
+    _startupStopPending = false;
     final saved = await _storage.read(key: _enabledKey);
     final savedOn = saved == 'true';
     _savedEnabled = savedOn;
@@ -83,11 +91,15 @@ class NotificationPrefs {
       }
     } else {
       // A watcher the plugin respawned before the app opened would keep
-      // running while the switch shows off — stop it.
+      // running while the switch shows off — stop it. A failed stop is
+      // tracked separately (the switch is already off) and retried on every
+      // resume, so the watcher can't linger behind an off switch.
       if (savedOn) {
         try {
           await BackgroundMonitor.stop();
-        } catch (_) {}
+        } catch (_) {
+          _startupStopPending = true;
+        }
       }
       enabled.value = false;
     }
@@ -130,10 +142,20 @@ class NotificationPrefs {
 
   /// Resume-time check: stops the watcher (without clearing the saved opt-in)
   /// when it is on but the notification permission has been revoked, so its
-  /// alerts would be silently dropped. Returns true only when the watcher was
-  /// actually stopped, so the UI can hint; a failed cleanup returns false and
-  /// is retried on the next resume.
+  /// alerts would be silently dropped. Also retries a startup stop that
+  /// failed while the switch already shows off. Returns true only when the
+  /// watcher was actually stopped, so the UI can hint; a failed cleanup
+  /// returns false and is retried on the next resume.
   static Future<bool> stopIfPermissionRevoked() async {
+    if (_startupStopPending) {
+      try {
+        await stopForRevokedPermission();
+      } catch (_) {
+        return false; // still pending; retried on the next resume
+      }
+      _startupStopPending = false;
+      return true;
+    }
     if (!enabled.value) return false;
     final bool allowed;
     try {

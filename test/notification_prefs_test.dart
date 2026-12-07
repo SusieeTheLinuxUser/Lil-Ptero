@@ -25,6 +25,7 @@ void main() {
   var failConfigure = false; // simulate the background service rejecting configure()
   var failStart = false; // simulate the background service refusing start()
   var serviceRunning = false; // what isServiceRunning reports
+  var failServiceQuery = false; // simulate the service channel rejecting isServiceRunning
 
   setUp(() {
     AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -37,6 +38,7 @@ void main() {
     failConfigure = false;
     failStart = false;
     serviceRunning = false;
+    failServiceQuery = false;
     NotificationPrefs.resetQueue();
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = call.arguments as Map?;
@@ -63,7 +65,11 @@ void main() {
         if (failStart) throw PlatformException(code: 'test_start_failure');
         if (startGates.isNotEmpty) await startGates.removeAt(0).future;
       }
-      return call.method == 'isServiceRunning' ? serviceRunning : true;
+      if (call.method == 'isServiceRunning') {
+        if (failServiceQuery) throw PlatformException(code: 'test_isrunning_failure');
+        return serviceRunning;
+      }
+      return true;
     });
     messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
     // Default: notifications are allowed (areNotificationsEnabled -> true);
@@ -203,6 +209,30 @@ void main() {
     expect(await NotificationPrefs.stopIfPermissionRevoked(), isTrue);
     expect(NotificationPrefs.enabled.value, isFalse);
     expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in is never cleared here');
+  });
+
+  test('a failed startup stop is tracked and retried on resume, keeping the saved opt-in', () async {
+    stored['notifications_enabled'] = 'true';
+    serviceRunning = true; // the plugin respawned the watcher before the app opened
+    failServiceQuery = true; // stop() throws before it can send stopService
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      if (call.method == 'areNotificationsEnabled') return false;
+      return true;
+    });
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isFalse, reason: 'the switch shows off (permission revoked)');
+    expect(calls, isNot(contains('service.sendData')), reason: 'the stop threw before stopService could be sent');
+
+    // Resume while the channel still fails: cleanup stays pending, not reported done.
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isFalse);
+    expect(NotificationPrefs.enabled.value, isFalse);
+
+    // Channel healthy again: the resume retries and completes the stop.
+    failServiceQuery = false;
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isTrue);
+    expect(calls, contains('service.sendData'), reason: 'the retried cleanup sends stopService');
+    expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in is preserved throughout');
   });
 
   test('the resume check leaves an allowed or stopped watcher alone', () async {
