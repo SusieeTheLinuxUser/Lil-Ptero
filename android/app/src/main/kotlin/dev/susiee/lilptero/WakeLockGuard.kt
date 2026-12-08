@@ -69,9 +69,14 @@ object WakeLockGuard {
         }
     }
 
-    /// Cancels the repeating release alarm. Called through the wake_lock
-    /// method channel when the watcher stops.
+    /// Cancels the repeating release alarm and drains any held plugin lock.
+    /// Called through the wake_lock method channel when the watcher stops: a
+    /// watchdog respawn after the retry window may have re-taken the lock, and
+    /// the plugin never releases it itself, so it must be drained here too.
+    /// The drain is a safe no-op when the lock is already released; alarm
+    /// cancellation stays so disabled monitoring gets no recurring alarms.
     fun cancelReleaseAlarm(context: Context) {
+        releaseNow()
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarmManager.cancel(releaseAlarmPendingIntent(context))
     }

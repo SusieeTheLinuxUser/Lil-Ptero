@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_background_service_android/flutter_background_service_android.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pterodactyl_mobile/background_monitor.dart';
 import 'package:pterodactyl_mobile/main.dart';
 import 'package:pterodactyl_mobile/notification_prefs.dart';
 
@@ -147,6 +148,18 @@ void main() {
         reason: "the plugin's BootReceiver restarts the service without checking the permission");
     expect(calls, contains('service.sendData'),
         reason: 'stopService is invoked through sendData, so the running watcher is actually stopped');
+  });
+
+  test('stopping the watcher always cancels the release alarm (and drains the lock), even when the service reports not running',
+      () async {
+    // A watchdog respawn after the retry window can hold the lock while the
+    // service reports not running; stop() must still send cancelReleaseAlarm,
+    // which drains the lock on the platform side.
+    serviceRunning = false;
+    await BackgroundMonitor.stop();
+    expect(calls, isNot(contains('service.sendData')), reason: 'nothing to stop when the service is not running');
+    expect(calls, contains('wake_lock.cancelReleaseAlarm'),
+        reason: 'the shutdown path must always cancel the alarm so the platform side can drain any held lock');
   });
 
   test('starting the watcher asks the platform side to release the plugin wakelock', () async {
