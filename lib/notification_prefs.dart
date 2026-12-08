@@ -78,8 +78,25 @@ class NotificationPrefs {
         allowed = true; // can't tell; keep the previous behavior
       }
     }
-    await BackgroundMonitor.configure(autoStartOnBoot: savedOn && allowed);
-    if (savedOn && allowed) {
+    if (savedOn && !allowed) {
+      // Denied: a watcher the plugin respawned before the app opened must be
+      // stopped. Mark the cleanup pending BEFORE configure(), and clear it
+      // only after both configure() and stop() succeed, so a failure anywhere
+      // in the cleanup stays retryable on every resume instead of leaving the
+      // watcher running behind an off switch.
+      _startupStopPending = true;
+      try {
+        await BackgroundMonitor.configure(autoStartOnBoot: false);
+        await BackgroundMonitor.stop();
+        _startupStopPending = false;
+      } catch (_) {
+        // pending stays set; retried on resume
+      }
+      enabled.value = false;
+      return;
+    }
+    await BackgroundMonitor.configure(autoStartOnBoot: savedOn);
+    if (savedOn) {
       try {
         await BackgroundMonitor.start();
         // Flip only once the service actually runs: the switch must not show
@@ -90,17 +107,6 @@ class NotificationPrefs {
         enabled.value = false;
       }
     } else {
-      // A watcher the plugin respawned before the app opened would keep
-      // running while the switch shows off — stop it. A failed stop is
-      // tracked separately (the switch is already off) and retried on every
-      // resume, so the watcher can't linger behind an off switch.
-      if (savedOn) {
-        try {
-          await BackgroundMonitor.stop();
-        } catch (_) {
-          _startupStopPending = true;
-        }
-      }
       enabled.value = false;
     }
   }

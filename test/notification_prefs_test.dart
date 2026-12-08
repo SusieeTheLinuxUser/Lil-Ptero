@@ -266,6 +266,27 @@ void main() {
         reason: 'no stop is sent on resume after a successful opt-in');
   });
 
+  test('a failed configure in the denied startup branch stays retryable on resume', () async {
+    stored['notifications_enabled'] = 'true';
+    serviceRunning = true;
+    failConfigure = true; // configure() rejects during the denied cleanup
+    messenger.setMockMethodCallHandler(notifications, (call) async {
+      calls.add('notifications.${call.method}');
+      if (call.method == 'areNotificationsEnabled') return false;
+      return true;
+    });
+
+    await NotificationPrefs.load(); // must not throw even though configure failed
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isFalse, reason: 'cleanup still failing');
+
+    // Channel healthy again: the resume retries and completes the cleanup.
+    failConfigure = false;
+    expect(await NotificationPrefs.stopIfPermissionRevoked(), isTrue);
+    expect(calls, contains('service.sendData'), reason: 'the retried cleanup sends stopService');
+    expect(stored['notifications_enabled'], 'true', reason: 'the saved opt-in is preserved');
+  });
+
   test('the resume check leaves an allowed or stopped watcher alone', () async {
     permission(granted: true); // areNotificationsEnabled -> true as well
     NotificationPrefs.enabled.value = true;

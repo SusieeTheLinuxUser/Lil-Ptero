@@ -103,10 +103,13 @@ class _StartupGateState extends State<_StartupGate> {
       _loadFailed = true;
       try {
         await Credentials.reset();
-        // NotificationPrefs.load() may already have started the watcher on
-        // the saved opt-in before the login turned out unreadable; stop it
-        // again (and latch the shutdown until a fresh login) so it doesn't
-        // keep polling — and failing — with no credentials.
+      } catch (_) {}
+      // Attempt the watcher shutdown even when the reset failed (separate
+      // block): NotificationPrefs.load() may already have started the watcher
+      // on the saved opt-in before the login turned out unreadable, and it
+      // must not keep polling — and failing — with no credentials. The
+      // shutdown latch is set by the attempt itself.
+      try {
         await NotificationPrefs.disableForDisconnect();
       } catch (_) {}
       return null;

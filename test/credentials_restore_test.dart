@@ -92,6 +92,64 @@ void main() {
     expect(calls, contains('deleteAll'));
   });
 
+  testWidgets('a failed credential wipe still shuts the watcher down', (WidgetTester tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const service = MethodChannel('id.flutter/background_service/android/method', JSONMethodCodec());
+    const serviceEvents = EventChannel('id.flutter/background_service/android/event', JSONMethodCodec());
+    const notifications = MethodChannel('dexterous.com/flutter/local_notifications');
+    const wakeLock = MethodChannel('dev.susiee.lilptero/wake_lock');
+    final serviceCalls = <String>[];
+    var serviceRunning = false;
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    FlutterBackgroundServiceAndroid.registerWith();
+    NotificationPrefs.resetQueue();
+    addTearDown(() {
+      NotificationPrefs.resetQueue();
+      NotificationPrefs.enabled.value = false;
+      for (final channel in [service, notifications, wakeLock]) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+      messenger.setMockStreamHandler(serviceEvents, null);
+    });
+    // Reads fail (unreadable login) and the wipe itself fails; writes work.
+    // The saved opt-in stays readable so load() starts the watcher.
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map?;
+      calls.add(call.method == 'write' ? 'write:${args?['key']}=${args?['value']}' : call.method);
+      if (call.method == 'read') {
+        if (args?['key'] == 'notifications_enabled') return 'true';
+        throw PlatformException(code: 'Exception encountered', message: 'read');
+      }
+      if (call.method == 'deleteAll') {
+        throw PlatformException(code: 'Exception encountered', message: 'deleteAll');
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(service, (call) async {
+      serviceCalls.add(call.method);
+      if (call.method == 'start') serviceRunning = true;
+      if (call.method == 'isServiceRunning') return serviceRunning;
+      return true;
+    });
+    messenger.setMockStreamHandler(serviceEvents, MockStreamHandler.inline(onListen: (_, _) {}));
+    messenger.setMockMethodCallHandler(notifications, (call) async => true);
+    messenger.setMockMethodCallHandler(wakeLock, (call) async => null);
+
+    // The saved opt-in starts the watcher (as main() does before runApp)...
+    await NotificationPrefs.load();
+    expect(serviceCalls, contains('start'));
+    // ...then the startup gate finds the login unreadable and the wipe fails.
+    await tester.pumpWidget(const PterodactylMobileApp());
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("couldn't be read"), findsOneWidget);
+    expect(calls, contains('deleteAll'));
+    // The shutdown is still attempted: the opt-in is persisted off and the
+    // running watcher is stopped, even though the credential wipe failed.
+    expect(calls, contains('write:notifications_enabled=false'));
+    expect(serviceCalls, contains('sendData'), reason: 'stopService is invoked through sendData');
+  });
+
   testWidgets('an unreadable login also stops a watcher that the saved opt-in started', (
     WidgetTester tester,
   ) async {
