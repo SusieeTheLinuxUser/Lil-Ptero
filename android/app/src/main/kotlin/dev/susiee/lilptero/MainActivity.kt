@@ -49,5 +49,19 @@ class MainActivity : FlutterActivity() {
                 }.getOrNull()
                 result.success(installer)
             }
+        // The background-service plugin holds a static wakelock from service
+        // start until process death; ask it to be released again shortly
+        // after each in-app start (cold starts are covered by
+        // LilPteroApplication) so the phone can deep-sleep between polls, and
+        // cancel the repeating release alarm when the watcher stops.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.susiee.lilptero/wake_lock")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "releasePluginLock" -> WakeLockGuard.scheduleReleases(this)
+                    "cancelReleaseAlarm" -> WakeLockGuard.cancelReleaseAlarm(this)
+                    else -> return@setMethodCallHandler result.notImplemented()
+                }
+                result.success(null)
+            }
     }
 }

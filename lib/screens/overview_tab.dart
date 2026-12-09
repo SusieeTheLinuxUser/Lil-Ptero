@@ -70,6 +70,10 @@ class _OverviewTabState extends State<OverviewTab> {
   String _label(String signal) => signal[0].toUpperCase() + signal.substring(1);
 
   Future<void> _power(String signal) async {
+    // The buttons disable on the next rebuild, but a second tap in the same
+    // frame runs before that: without this guard it would send a second
+    // power request.
+    if (_busy) return;
     if (signal == 'stop' || signal == 'restart' || signal == 'kill') {
       final confirmed = await showDialog<bool>(
         context: context,

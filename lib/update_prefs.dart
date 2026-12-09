@@ -60,10 +60,12 @@ class UpdatePrefs {
     } catch (_) {
       return; // failed check: leave the timer alone so the next launch retries
     }
+    final messenger = updateScaffoldMessengerKey.currentState;
+    // Don't stamp the timer when the banner can't be shown (the check can
+    // finish before the first MaterialApp frame): the next launch retries.
+    if (messenger == null) return;
     await _storage.write(key: _lastCheckKey, value: now.toString());
     if (version == null) return;
-    final messenger = updateScaffoldMessengerKey.currentState;
-    if (messenger == null) return;
     messenger.showSnackBar(
       SnackBar(
         content: Column(

@@ -17,11 +17,50 @@ void main() async {
   });
   runApp(const PterodactylMobileApp());
   // Fire-and-forget: silent on any failure, gated to once per 24h inside.
-  UpdatePrefs.maybeCheckAndNotify().catchError((Object _) {});
+  // Wait for the first frame first: the check can finish before MaterialApp
+  // has built, and a banner shown then would be dropped (and not retried
+  // for 24h) because the scaffold messenger doesn't exist yet.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    UpdatePrefs.maybeCheckAndNotify().catchError((Object _) {});
+  });
 }
 
-class PterodactylMobileApp extends StatelessWidget {
+class PterodactylMobileApp extends StatefulWidget {
   const PterodactylMobileApp({super.key});
+
+  @override
+  State<PterodactylMobileApp> createState() => _PterodactylMobileAppState();
+}
+
+class _PterodactylMobileAppState extends State<PterodactylMobileApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The notification permission can be revoked in Android settings while the
+    // app is away. On every resume (not only on the Settings screen), stop the
+    // watcher — without clearing the saved opt-in — if its alerts would
+    // otherwise be silently dropped.
+    if (state != AppLifecycleState.resumed) return;
+    NotificationPrefs.stopIfPermissionRevoked().then((stopped) {
+      if (!stopped) return;
+      updateScaffoldMessengerKey.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text('Notifications were disabled in Android settings, so the server watcher was turned off.'),
+        ),
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +103,14 @@ class _StartupGateState extends State<_StartupGate> {
       _loadFailed = true;
       try {
         await Credentials.reset();
+      } catch (_) {}
+      // Attempt the watcher shutdown even when the reset failed (separate
+      // block): NotificationPrefs.load() may already have started the watcher
+      // on the saved opt-in before the login turned out unreadable, and it
+      // must not keep polling — and failing — with no credentials. The
+      // shutdown latch is set by the attempt itself.
+      try {
+        await NotificationPrefs.disableForDisconnect();
       } catch (_) {}
       return null;
     }

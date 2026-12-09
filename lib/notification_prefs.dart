@@ -34,6 +34,12 @@ class NotificationPrefs {
   /// opt-in (and boot startup) would be lost for good.
   static bool _savedEnabled = false;
 
+  /// True when the startup path had to stop a respawned watcher (revoked
+  /// notification permission) but that stop failed: the switch already shows
+  /// off, yet the watcher may still be running, so [stopIfPermissionRevoked]
+  /// retries the cleanup on every resume until it succeeds.
+  static bool _startupStopPending = false;
+
   /// A successful login begins a new session: opt-ins are accepted again.
   static void newSession() => _shutdown = false;
 
@@ -48,16 +54,47 @@ class NotificationPrefs {
   @visibleForTesting
   static void resetQueue() {
     _pending = null;
+    _startupStopPending = false;
     _shutdown = false;
     _savedEnabled = false;
   }
 
   static Future<void> load() async {
     _shutdown = false; // an app start is a new session
+    _startupStopPending = false;
     final saved = await _storage.read(key: _enabledKey);
     final savedOn = saved == 'true';
     _savedEnabled = savedOn;
 
+    // A revoked notification permission would silently drop every alert, so
+    // neither start nor boot-start the watcher in that case. The saved opt-in
+    // stays, so re-granting the permission in Android settings starts the
+    // watcher on the next launch.
+    var allowed = true;
+    if (savedOn) {
+      try {
+        allowed = await notificationsAllowed();
+      } catch (_) {
+        allowed = true; // can't tell; keep the previous behavior
+      }
+    }
+    if (savedOn && !allowed) {
+      // Denied: a watcher the plugin respawned before the app opened must be
+      // stopped. Mark the cleanup pending BEFORE configure(), and clear it
+      // only after both configure() and stop() succeed, so a failure anywhere
+      // in the cleanup stays retryable on every resume instead of leaving the
+      // watcher running behind an off switch.
+      _startupStopPending = true;
+      try {
+        await BackgroundMonitor.configure(autoStartOnBoot: false);
+        await BackgroundMonitor.stop();
+        _startupStopPending = false;
+      } catch (_) {
+        // pending stays set; retried on resume
+      }
+      enabled.value = false;
+      return;
+    }
     await BackgroundMonitor.configure(autoStartOnBoot: savedOn);
     if (savedOn) {
       try {
@@ -72,6 +109,82 @@ class NotificationPrefs {
     } else {
       enabled.value = false;
     }
+  }
+
+  /// Whether Android currently lets this app post notifications. True on
+  /// Android 12 and older, where there is no runtime permission (the plugin
+  /// returns null there).
+  static Future<bool> notificationsAllowed() async {
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(
+      settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+    );
+    return await plugin
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.areNotificationsEnabled() ??
+        true;
+  }
+
+  /// Stops the watcher because the notification permission was revoked, without
+  /// touching the saved opt-in: re-granting the permission in Android settings
+  /// starts the watcher again on the next launch. Boot start is disabled while
+  /// the permission is denied, because the plugin's BootReceiver restarts the
+  /// service without checking it. Serialized with [setEnabled] through the same
+  /// queue. The switch flips and the call reports success only after both
+  /// BackgroundMonitor wrapper calls succeed, so a failed cleanup stays
+  /// retryable (the next resume runs it again) instead of leaving the watcher
+  /// running behind an off switch; the error then propagates to the caller.
+  static Future<void> stopForRevokedPermission() {
+    final result = (_pending ??= Future.value(false)).then((_) => _stopForRevokedPermission());
+    _pending = result.then((_) => false, onError: (_) => false);
+    return result;
+  }
+
+  static Future<void> _stopForRevokedPermission() async {
+    await BackgroundMonitor.configure(autoStartOnBoot: false);
+    await BackgroundMonitor.stop();
+    enabled.value = false;
+    _startupStopPending = false; // the watcher is stopped; no cleanup pending
+  }
+
+  /// Resume-time check: stops the watcher (without clearing the saved opt-in)
+  /// when it is on but the notification permission has been revoked, so its
+  /// alerts would be silently dropped. Also retries a startup stop that
+  /// failed while the switch already shows off. Serialized with [setEnabled]
+  /// and [stopForRevokedPermission] through the same queue, and the pending
+  /// flag is rechecked inside the queued operation, so an opt-in that
+  /// succeeds first clears it and cannot be overridden by a queued retry.
+  /// Returns true only when the watcher was actually stopped, so the UI can
+  /// hint; a failed cleanup returns false and is retried on the next resume.
+  static Future<bool> stopIfPermissionRevoked() {
+    final result = (_pending ??= Future.value(false)).then((_) => _stopIfPermissionRevoked());
+    _pending = result.then((_) => false, onError: (_) => false);
+    return result;
+  }
+
+  static Future<bool> _stopIfPermissionRevoked() async {
+    if (_startupStopPending) {
+      try {
+        await _stopForRevokedPermission();
+      } catch (_) {
+        return false; // still pending; retried on the next resume
+      }
+      return true;
+    }
+    if (!enabled.value) return false;
+    final bool allowed;
+    try {
+      allowed = await notificationsAllowed();
+    } catch (_) {
+      return false; // can't tell; leave the switch alone
+    }
+    if (allowed) return false;
+    try {
+      await _stopForRevokedPermission();
+    } catch (_) {
+      return false; // cleanup incomplete — retryable on the next resume
+    }
+    return true;
   }
 
   /// Returns false (and stays off) when turning on is refused because the
@@ -117,6 +230,10 @@ class NotificationPrefs {
     }
     _savedEnabled = value;
     enabled.value = value;
+    // An explicit successful transition supersedes any pending startup
+    // cleanup: the watcher is in a known state now, so a queued resume retry
+    // must not stop it again.
+    _startupStopPending = false;
     return true;
   }
 

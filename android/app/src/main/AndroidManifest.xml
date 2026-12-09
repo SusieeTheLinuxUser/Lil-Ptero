@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <application
         android:label="Pterodactyl Mobile"
-        android:name="${applicationName}"
+        android:name=".LilPteroApplication"
         android:icon="@mipmap/ic_launcher"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules">
@@ -43,18 +43,42 @@
         <!-- flutter_background_service's own manifest doesn't declare a
              foregroundServiceType, which Android 14+ requires — merge it in
              here rather than overriding the whole <service> (that previously
-             conflicted with the plugin's own exported/stopWithTask values).
+             conflicted with the plugin's own stopWithTask value).
              specialUse, not dataSync: Android 15 caps dataSync at 6 h a day
              (and the plugin has no onTimeout, so the app would crash) and
-             forbids starting it from BOOT_COMPLETED. -->
+             forbids starting it from BOOT_COMPLETED.
+             The plugin exports the service and both receivers with no
+             permission, which would let any app start the watcher or crash
+             the process with an action-less explicit intent — nothing outside
+             this app needs them (the plugin's own starts come from inside
+             the app, and system broadcasts still reach a non-exported
+             receiver), so force exported="false" over the plugin's values. -->
         <service
             android:name="id.flutter.flutter_background_service.BackgroundService"
+            android:exported="false"
             android:foregroundServiceType="specialUse"
-            tools:node="merge">
+            tools:node="merge"
+            tools:replace="android:exported">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Polls the user's own game servers and alerts when one stops" />
         </service>
+        <receiver
+            android:name="id.flutter.flutter_background_service.WatchdogReceiver"
+            android:exported="false"
+            tools:node="merge"
+            tools:replace="android:exported" />
+        <receiver
+            android:name="id.flutter.flutter_background_service.BootReceiver"
+            android:exported="false"
+            tools:node="merge"
+            tools:replace="android:exported" />
+        <!-- Fires on WakeLockGuard's repeating non-wakeup alarm to release the
+             background-service plugin's wakelock again after a watchdog respawn
+             re-took it. Only this app's own PendingIntent targets it. -->
+        <receiver
+            android:name=".WakeLockReleaseReceiver"
+            android:exported="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

@@ -143,6 +143,31 @@ void main() {
     expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Restart')).onPressed, isNotNull);
   });
 
+  testWidgets('two Start taps in the same frame send only one power request', (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    final powerGate = Completer<http.Response>();
+    var powerRequests = 0;
+    await pumpOverview(tester, server: server, onRequest: (request) async {
+      if (request.method == 'POST') {
+        powerRequests++;
+        return powerGate.future;
+      }
+      return http.Response(resourcesBody(), 200);
+    });
+    await tester.pumpAndSettle();
+
+    // No pump between the taps: both run against the same (still enabled)
+    // button, before the _busy rebuild can disable it.
+    await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+    await tester.pump();
+
+    expect(powerRequests, 1);
+
+    powerGate.complete(http.Response('', 204));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('stopping asks for confirmation and cancel sends nothing', (tester) async {
     const server = PteroServer(identifier: 'abc', name: 'Survival');
     var powerRequests = 0;

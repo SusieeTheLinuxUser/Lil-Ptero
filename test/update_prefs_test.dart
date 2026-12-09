@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -55,7 +56,18 @@ void main() {
     });
   }
 
-  test('a failed check does not stamp the 24h timer', () async {
+  /// Pumps a minimal app so [updateScaffoldMessengerKey] has a state, the
+  /// way the real app has after its first frame.
+  Future<void> pumpApp(WidgetTester tester) async {
+    await tester.pumpWidget(MaterialApp(
+      scaffoldMessengerKey: updateScaffoldMessengerKey,
+      home: const Scaffold(body: SizedBox.shrink()),
+    ));
+    await tester.pump();
+  }
+
+  testWidgets('a failed check does not stamp the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => throw http.ClientException('offline')),
     );
@@ -63,21 +75,24 @@ void main() {
     expect(store.containsKey(lastCheckKey), isFalse);
   });
 
-  test('an unreadable 200 body does not stamp the 24h timer', () async {
+  testWidgets('an unreadable 200 body does not stamp the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response('<html>error</html>', 200)),
     );
     expect(store.containsKey(lastCheckKey), isFalse);
   });
 
-  test('an HTTP error does not stamp the 24h timer', () async {
+  testWidgets('an HTTP error does not stamp the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response('boom', 500)),
     );
     expect(store.containsKey(lastCheckKey), isFalse);
   });
 
-  test('a successful check stamps the 24h timer', () async {
+  testWidgets('a successful check stamps the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response(
             '{"suggestedVersionCode":5,"packages":[{"versionName":"0.1.4","versionCode":5}]}',
@@ -89,7 +104,8 @@ void main() {
     expect((DateTime.now().millisecondsSinceEpoch - stamp!).abs(), lessThan(60000));
   });
 
-  test('a newer version stamps the 24h timer', () async {
+  testWidgets('a newer version stamps the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response(
             '{"suggestedVersionCode":999,"packages":[{"versionName":"99.0.0","versionCode":999}]}',
@@ -99,7 +115,22 @@ void main() {
     expect(store.containsKey(lastCheckKey), isTrue);
   });
 
-  test('"not listed on F-Droid yet" (404) stamps the 24h timer', () async {
+  test('a newer version found before the first frame does not stamp the timer', () async {
+    // No pumpApp: updateScaffoldMessengerKey.currentState is null, the way
+    // it is when the check finishes before the first MaterialApp frame. The
+    // banner can't be shown, so the check must be retried on the next launch.
+    await UpdatePrefs.maybeCheckAndNotify(
+      fdroidClient: fdroidClient((_) async => http.Response(
+            '{"suggestedVersionCode":999,"packages":[{"versionName":"99.0.0","versionCode":999}]}',
+            200,
+          )),
+    );
+    expect(requests, isNotEmpty);
+    expect(store.containsKey(lastCheckKey), isFalse);
+  });
+
+  testWidgets('"not listed on F-Droid yet" (404) stamps the 24h timer', (tester) async {
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response('not found', 404)),
     );
@@ -114,8 +145,9 @@ void main() {
     expect(requests, isEmpty);
   });
 
-  test('a junk last-check stamp is ignored and the check runs', () async {
+  testWidgets('a junk last-check stamp is ignored and the check runs', (tester) async {
     store[lastCheckKey] = 'not-a-number';
+    await pumpApp(tester);
     await UpdatePrefs.maybeCheckAndNotify(
       fdroidClient: fdroidClient((_) async => http.Response(
             '{"suggestedVersionCode":5,"packages":[{"versionName":"0.1.4","versionCode":5}]}',
