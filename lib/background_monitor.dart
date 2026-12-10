@@ -19,17 +19,18 @@ bool shouldNotifyOffline(String? previous, ServerState current) {
   return previous != null && previous != current.name && current == ServerState.offline;
 }
 
-/// Re-checks a server [delay] after a fresh offline reading and returns true
-/// only when it is still offline. A restart passes through offline on its way
-/// back up (Wings' boot sync can take seconds on big worlds), so alerting on
-/// the first offline reading alone fires false "Server stopped" alerts.
-/// A failed re-check counts as still offline, so a real stop is never missed.
-Future<bool> stillOfflineAfter(PterodactylApiClient client, String identifier, Duration delay) async {
+/// Re-checks a server [delay] after a fresh offline reading and returns the
+/// state it reports then, or null when the re-check fails (treated as still
+/// offline, so a real stop is never missed). A restart passes through offline
+/// on its way back up (Wings' boot sync can take seconds on big worlds), so
+/// alerting on the first offline reading alone fires false "Server stopped"
+/// alerts.
+Future<ServerState?> confirmedStateAfter(PterodactylApiClient client, String identifier, Duration delay) async {
   await Future<void>.delayed(delay);
   try {
-    return (await client.getResources(identifier)).currentState == ServerState.offline;
+    return (await client.getResources(identifier)).currentState;
   } catch (_) {
-    return true;
+    return null;
   }
 }
 
@@ -182,6 +183,10 @@ class BackgroundMonitor {
     try {
       final servers = await client.listServers();
       final currentStates = <String, String>{};
+      // Confirmations start without blocking the scan of later servers: a
+      // serial 20 s wait per newly offline server would delay their checks
+      // (and the busy guard skips the ticks in between), risking a missed stop.
+      final confirmations = <Future<void>>[];
       for (final server in servers) {
         final ServerState state;
         try {
@@ -192,22 +197,32 @@ class BackgroundMonitor {
         }
         currentStates[server.identifier] = state.name;
 
-        if (shouldNotifyOffline(lastStates[server.identifier], state) &&
-            await stillOfflineAfter(client, server.identifier, confirmDelay)) {
-          try {
-            await notifications.show(
-              id: server.identifier.hashCode,
-              title: server.name,
-              body: 'Server stopped',
-              notificationDetails: const NotificationDetails(android: _channel),
-            );
-          } catch (_) {
-            // A failed alert must not skip the remaining servers or the
-            // baseline write below — otherwise the same stop alerts again
-            // on every tick, forever.
-          }
+        if (shouldNotifyOffline(lastStates[server.identifier], state)) {
+          confirmations.add(() async {
+            final confirmed = await confirmedStateAfter(client, server.identifier, confirmDelay);
+            if (confirmed != null) {
+              // Persist what the re-check saw, not the transient offline reading:
+              // otherwise a later real stop compares against 'offline' and never alerts.
+              currentStates[server.identifier] = confirmed.name;
+            }
+            if (confirmed == null || confirmed == ServerState.offline) {
+              try {
+                await notifications.show(
+                  id: server.identifier.hashCode,
+                  title: server.name,
+                  body: 'Server stopped',
+                  notificationDetails: const NotificationDetails(android: _channel),
+                );
+              } catch (_) {
+                // A failed alert must not skip the remaining servers or the
+                // baseline write below — otherwise the same stop alerts again
+                // on every tick, forever.
+              }
+            }
+          }());
         }
       }
+      await Future.wait(confirmations);
       await _storage.write(key: _lastStatesKey, value: jsonEncode(currentStates));
     } finally {
       if (ownApi) client.close();

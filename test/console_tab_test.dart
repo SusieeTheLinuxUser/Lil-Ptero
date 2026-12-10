@@ -265,6 +265,9 @@ void main() {
   test('ANSI escape sequences are stripped from console lines', () {
     expect(stripAnsiCodes('\x1B[33m[12:00:01 WARN]: watch out\x1B[m'), '[12:00:01 WARN]: watch out');
     expect(stripAnsiCodes('\x1B[1;32mStarting server\x1B[0m'), 'Starting server');
+    expect(stripAnsiCodes('\x1B[38:2::255:0:0mred\x1B[0m'), 'red'); // colon-separated RGB params
+    expect(stripAnsiCodes('\x1B]0;Server title\x07Ready'), 'Ready'); // OSC string, BEL-terminated
+    expect(stripAnsiCodes('\x1B]2;title\x1B\\Done'), 'Done'); // OSC string, ST-terminated
     expect(stripAnsiCodes('plain line'), 'plain line');
   });
 

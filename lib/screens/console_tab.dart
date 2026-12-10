@@ -8,7 +8,10 @@ import '../console_socket.dart';
 import '../credentials.dart';
 import '../models.dart';
 
-final RegExp _ansiEscape = RegExp(r'\x1B\[[0-9;?]*[ -/]*[@-~]');
+// CSI sequences (ESC [ params final-byte, params cover 0x30-0x3F including
+// the colon-separated RGB form) and OSC strings (ESC ] payload, ended by BEL
+// or ST).
+final RegExp _ansiEscape = RegExp(r'\x1B(?:\[[0-9:;<=>?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))');
 
 /// Strips ANSI escape sequences (the TTY color codes like `\x1B[33m` that
 /// Paper/plugins print); the console renders plain text only.
