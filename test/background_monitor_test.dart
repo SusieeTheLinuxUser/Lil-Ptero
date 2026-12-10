@@ -122,7 +122,8 @@ void main() {
       final api = apiFor({'a': 'running', 'b': 'offline', 'c': 'running'}, polled);
       addTearDown(api.close);
 
-      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api);
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
 
       expect(polled, containsAll(['a', 'b', 'c']), reason: 'a failed alert must not skip the remaining servers');
       final written = jsonDecode(stored['background_monitor_last_states']!) as Map;
@@ -136,11 +137,65 @@ void main() {
       final api = apiFor({'a': 'running', 'b': 'offline'}, polled);
       addTearDown(api.close);
 
-      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api);
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
 
       expect(shown, ['Server b']);
       final written = jsonDecode(stored['background_monitor_last_states']!) as Map;
       expect(written['b'], 'offline');
+    });
+
+    test('a restart (offline, then starting on the re-check) does not alert', () async {
+      // A restart passes through offline on its way back up; the second
+      // reading must clear it before any notification fires.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      var reads = 0;
+      final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+        if (request.url.path == '/api/client') return http.Response(serversBody(['a']), 200);
+        reads++;
+        return http.Response(resourcesBody(reads == 1 ? 'offline' : 'starting'), 200);
+      }));
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
+
+      expect(reads, 2, reason: 'the fresh offline reading must be confirmed with a second fetch');
+      expect(shown, isEmpty);
+      final written = jsonDecode(stored['background_monitor_last_states']!) as Map;
+      expect(written['a'], 'offline',
+          reason: 'the baseline still records offline, so the next tick does not alert either');
+    });
+
+    test('a server still offline on the re-check alerts', () async {
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+        if (request.url.path == '/api/client') return http.Response(serversBody(['a']), 200);
+        return http.Response(resourcesBody('offline'), 200);
+      }));
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
+
+      expect(shown, ['Server a']);
+    });
+
+    test('a failed re-check still alerts, so a real stop is never missed', () async {
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      var reads = 0;
+      final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+        if (request.url.path == '/api/client') return http.Response(serversBody(['a']), 200);
+        reads++;
+        if (reads == 1) return http.Response(resourcesBody('offline'), 200);
+        return http.Response('boom', 500);
+      }));
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
+
+      expect(shown, ['Server a']);
     });
 
     test('no credentials throws so the persistent notification says Check failed', () async {

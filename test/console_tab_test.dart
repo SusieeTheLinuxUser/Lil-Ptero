@@ -261,4 +261,119 @@ void main() {
           (e) => e.message, 'message', 'Could not reach panel. Check your connection and try again.')),
     );
   });
+
+  test('ANSI escape sequences are stripped from console lines', () {
+    expect(stripAnsiCodes('\x1B[33m[12:00:01 WARN]: watch out\x1B[m'), '[12:00:01 WARN]: watch out');
+    expect(stripAnsiCodes('\x1B[1;32mStarting server\x1B[0m'), 'Starting server');
+    expect(stripAnsiCodes('plain line'), 'plain line');
+  });
+
+  testWidgets('switching tabs keeps the console socket and its output alive', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    var socketCount = 0;
+    final sockets = <_StubSocket>[];
+    late TabController controller;
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          controller = DefaultTabController.of(context);
+          return Scaffold(
+            body: TabBarView(
+              children: [
+                const Center(child: Text('overview page')),
+                ConsoleTab(
+                  credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+                  apiClient: api,
+                  server: const PteroServer(identifier: 'abc', name: 'Test'),
+                  tabController: controller,
+                  socketFactory: (api, identifier) {
+                    socketCount++;
+                    final socket = _StubSocket(api, identifier);
+                    sockets.add(socket);
+                    return socket;
+                  },
+                ),
+              ],
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    expect(socketCount, 1);
+
+    final socket = sockets.single;
+    socket.emit(const AuthSuccess());
+    socket.emit(const ConsoleOutput('hello from the server'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('hello from the server'), findsOneWidget);
+
+    // Swipe to Overview and back: the State (and its socket) must survive.
+    controller.animateTo(0);
+    await tester.pumpAndSettle();
+    controller.animateTo(1);
+    await tester.pumpAndSettle();
+
+    expect(socketCount, 1, reason: 'switching tabs must not open a new socket');
+    expect(find.text('hello from the server'), findsOneWidget,
+        reason: 'the output must survive the tab switch');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('new lines auto-scroll only while the user is at the bottom', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    for (var i = 0; i < 100; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.pump();
+    await tester.pump(); // the post-frame scroll lands
+
+    double bottom() =>
+        tester.widget<ListView>(find.byType(ListView)).controller!.position.pixels;
+    final maxExtent =
+        tester.widget<ListView>(find.byType(ListView)).controller!.position.maxScrollExtent;
+    expect(bottom(), maxExtent, reason: 'while at the bottom, new lines keep the view pinned');
+
+    // Scroll up to read older lines; a new line must not yank the view down.
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pump();
+    final scrolledUp = bottom();
+    expect(scrolledUp, lessThan(maxExtent));
+    socket.emit(const ConsoleOutput('line 31'));
+    await tester.pump();
+    await tester.pump();
+    expect(bottom(), scrolledUp, reason: 'scrolled up, a new line must not auto-scroll');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

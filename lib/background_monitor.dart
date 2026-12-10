@@ -19,6 +19,20 @@ bool shouldNotifyOffline(String? previous, ServerState current) {
   return previous != null && previous != current.name && current == ServerState.offline;
 }
 
+/// Re-checks a server [delay] after a fresh offline reading and returns true
+/// only when it is still offline. A restart passes through offline on its way
+/// back up (Wings' boot sync can take seconds on big worlds), so alerting on
+/// the first offline reading alone fires false "Server stopped" alerts.
+/// A failed re-check counts as still offline, so a real stop is never missed.
+Future<bool> stillOfflineAfter(PterodactylApiClient client, String identifier, Duration delay) async {
+  await Future<void>.delayed(delay);
+  try {
+    return (await client.getResources(identifier)).currentState == ServerState.offline;
+  } catch (_) {
+    return true;
+  }
+}
+
 /// Carries a failed server's previous state into the current poll, so a
 /// transient error doesn't erase the baseline the next tick compares
 /// against. Servers with no previous state stay absent.
@@ -152,7 +166,8 @@ class BackgroundMonitor {
   /// One poll pass. [api] is injectable for tests; a created client is closed
   /// here, an injected one stays with its caller.
   @visibleForTesting
-  static Future<void> pollOnce(FlutterLocalNotificationsPlugin notifications, {PterodactylApiClient? api}) async {
+  static Future<void> pollOnce(FlutterLocalNotificationsPlugin notifications,
+      {PterodactylApiClient? api, Duration confirmDelay = const Duration(seconds: 20)}) async {
     final credentials = await Credentials.load();
     // Throw, so the notification says "Check failed" instead of a fresh "Last checked".
     if (credentials == null) throw StateError('Not logged in');
@@ -177,7 +192,8 @@ class BackgroundMonitor {
         }
         currentStates[server.identifier] = state.name;
 
-        if (shouldNotifyOffline(lastStates[server.identifier], state)) {
+        if (shouldNotifyOffline(lastStates[server.identifier], state) &&
+            await stillOfflineAfter(client, server.identifier, confirmDelay)) {
           try {
             await notifications.show(
               id: server.identifier.hashCode,

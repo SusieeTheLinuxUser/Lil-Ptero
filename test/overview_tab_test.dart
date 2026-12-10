@@ -272,4 +272,25 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink()); // disposes the tab (and its poll timer)
     expect(httpClient.closeCount, 0, reason: 'an injected client is owned by the caller, not the tab');
   });
+
+  testWidgets('polling pauses while the app is backgrounded and resumes on return', (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    var requests = 0;
+    await pumpOverview(tester, server: server, onRequest: (_) async {
+      requests++;
+      return http.Response(resourcesBody(), 200);
+    });
+    await tester.pumpAndSettle();
+    final foregroundRequests = requests;
+    expect(foregroundRequests, greaterThan(0));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 9)); // two 4 s timer ticks
+    expect(requests, foregroundRequests, reason: 'no requests may go out while the app is paused');
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await tester.pump(const Duration(seconds: 4)); // one more tick
+    expect(requests, greaterThan(foregroundRequests), reason: 'polling resumes with the app');
+  });
 }

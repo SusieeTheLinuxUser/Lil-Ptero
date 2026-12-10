@@ -97,8 +97,34 @@ void main() {
     final authenticated = target.events.firstWhere((event) => event is AuthSuccess);
     peer.add('{"event":"auth success"}');
     await authenticated;
+    // Right after the first auth the socket asks Wings for the log backlog.
+    expect(await frames.moveNext(), isTrue);
+    expect(jsonDecode(frames.current as String), {
+      'event': 'send logs',
+      'args': [null],
+    });
     return (peer, frames);
   }
+
+  test('the log backlog is requested once per connection, not again on token refresh', () async {
+    final (peer, frames) = await authenticate(); // consumes auth + send logs
+    peer.add('{"event":"token expiring"}');
+    await refreshStarted.future;
+    refresh.complete(http.Response(
+        jsonEncode({
+          'data': {'token': 'refreshed', 'socket': 'unused'},
+        }),
+        200));
+    // The refreshed auth goes out, but no second send logs follows it.
+    expect(await frames.moveNext(), isTrue);
+    expect(jsonDecode(frames.current as String)['event'], 'auth');
+    final reauthenticated = console.events.firstWhere((event) => event is AuthSuccess && !event.firstAuth);
+    peer.add('{"event":"auth success"}');
+    await reauthenticated;
+    final extra =
+        await frames.moveNext().timeout(const Duration(milliseconds: 200), onTimeout: () => false);
+    expect(extra, isFalse, reason: 'a token refresh must not re-request the backlog');
+  });
 
   test('rejects a cleartext console URL from a remote node', () async {
     final api = PterodactylApiClient(
@@ -278,6 +304,9 @@ void main() {
     peer.add('{"event":"auth success"}');
     await authenticated;
     console.sendCommand('after-auth');
+    // The socket asks for the log backlog between auth and the command.
+    expect(await frames.moveNext(), isTrue);
+    expect(jsonDecode(frames.current as String)['event'], 'send logs');
     expect(await frames.moveNext(), isTrue);
     expect(jsonDecode(frames.current as String), {
       'event': 'send command',
@@ -466,6 +495,9 @@ void main() {
       expect(jsonDecode(frames2.current as String)['args'], ['token-2']);
       peer2.add('{"event":"auth success"}');
       await secondAuth;
+      // The fresh connection also asks for the log backlog right after auth.
+      expect(await frames2.moveNext(), isTrue);
+      expect(jsonDecode(frames2.current as String)['event'], 'send logs');
       return (peer2, frames2);
     }
 

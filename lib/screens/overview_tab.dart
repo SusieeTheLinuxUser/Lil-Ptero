@@ -50,6 +50,11 @@ class _OverviewTabState extends State<OverviewTab> {
   }
 
   Future<void> _poll() async {
+    // The 4 s timer keeps ticking while the app is backgrounded (the watcher's
+    // foreground service runs in this same process), so skip the request unless
+    // the app is actually in the foreground.
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
     if (_polling) return; // don't let a slow old response overwrite newer gauges
     _polling = true;
     try {

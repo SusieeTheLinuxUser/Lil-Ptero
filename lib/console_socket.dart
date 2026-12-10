@@ -80,6 +80,7 @@ class ConsoleSocket {
   final _stateMachine = ConsoleStateMachine();
   bool _disposed = false;
   bool _authRejected = false;
+  bool _logsRequested = false;
   ServerState? _serverState;
   int _attempt = 0;
 
@@ -95,6 +96,7 @@ class ConsoleSocket {
   Future<void> _open() async {
     if (_disposed) return;
     _stateMachine.state = ConsoleConnectionState.connecting;
+    _logsRequested = false;
     final WebsocketDetails details;
     try {
       details = await apiClient.getWebsocketDetails(serverIdentifier);
@@ -207,6 +209,17 @@ class ConsoleSocket {
       // Answered: a timer left running could close the socket later, mid token refresh.
       _authTimer?.cancel();
       _attempt = 0;
+      // Wings only replays recent log lines when asked, once per connection
+      // (a token refresh ends in AuthSuccess too, hence the flag).
+      if (!_logsRequested) {
+        _logsRequested = true;
+        _socket?.add(jsonEncode({
+          'event': 'send logs',
+          'args': [null],
+        }));
+        _controller.add(const AuthSuccess(firstAuth: true));
+        return;
+      }
     }
     _controller.add(event);
     if (event is TokenExpiring && previousState == ConsoleConnectionState.authenticated) {

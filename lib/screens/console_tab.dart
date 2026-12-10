@@ -8,6 +8,12 @@ import '../console_socket.dart';
 import '../credentials.dart';
 import '../models.dart';
 
+final RegExp _ansiEscape = RegExp(r'\x1B\[[0-9;?]*[ -/]*[@-~]');
+
+/// Strips ANSI escape sequences (the TTY color codes like `\x1B[33m` that
+/// Paper/plugins print); the console renders plain text only.
+String stripAnsiCodes(String line) => line.replaceAll(_ansiEscape, '');
+
 class ConsoleTab extends StatefulWidget {
   final Credentials credentials;
   final PteroServer server;
@@ -36,7 +42,12 @@ class ConsoleTab extends StatefulWidget {
   State<ConsoleTab> createState() => _ConsoleTabState();
 }
 
-class _ConsoleTabState extends State<ConsoleTab> {
+/// The console asks to stay alive across tab switches: swiping to Overview
+/// must not dispose the socket and wipe the output.
+class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   late final PterodactylApiClient _api;
   // An injected apiClient is shared (ServerDetailScreen hands the same one to
   // both tabs), so only a client created here may be closed in dispose.
@@ -107,9 +118,12 @@ class _ConsoleTabState extends State<ConsoleTab> {
   void _handleEvent(ConsoleEvent event) {
     if (!mounted) return;
     switch (event) {
-      case AuthSuccess():
+      case AuthSuccess(:final firstAuth):
         _retryCountdown?.cancel();
         setState(() {
+          // A fresh socket connection replays the log backlog right after its
+          // first auth; drop the old lines so the replay doesn't duplicate them.
+          if (firstAuth) _lines.clear();
           _connecting = false;
           _connected = true;
           _retryIn = null;
@@ -120,11 +134,15 @@ class _ConsoleTabState extends State<ConsoleTab> {
           _connected = false;
         });
       case ConsoleOutput(:final line):
+        // Follow new output only when the user is already at the bottom;
+        // otherwise reading older lines would be impossible on a chatty server.
+        final atBottom = !_scrollController.hasClients ||
+            _scrollController.position.maxScrollExtent - _scrollController.position.pixels < 40;
         setState(() {
-          _lines.add(line);
+          _lines.add(stripAnsiCodes(line));
           if (_lines.length > 500) _lines.removeAt(0);
         });
-        _scrollToBottom();
+        if (atBottom) _scrollToBottom();
       case SocketClosed():
         _retryCountdown?.cancel();
         setState(() {
@@ -186,6 +204,7 @@ class _ConsoleTabState extends State<ConsoleTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // required by AutomaticKeepAliveClientMixin
     return Column(
       children: [
         // _socket == null before the first attempt (tab swiped into view, not yet settled): no banner yet.
