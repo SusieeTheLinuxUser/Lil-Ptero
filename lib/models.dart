@@ -129,7 +129,10 @@ sealed class ConsoleEvent {
 }
 
 class AuthSuccess extends ConsoleEvent {
-  const AuthSuccess();
+  /// True on the first auth of a socket connection, when the socket also asked
+  /// Wings to replay the recent log backlog (`send logs`).
+  final bool firstAuth;
+  const AuthSuccess({this.firstAuth = false});
 }
 
 class ConsoleOutput extends ConsoleEvent {

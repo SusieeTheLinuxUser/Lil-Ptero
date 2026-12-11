@@ -19,6 +19,21 @@ bool shouldNotifyOffline(String? previous, ServerState current) {
   return previous != null && previous != current.name && current == ServerState.offline;
 }
 
+/// Re-checks a server [delay] after a fresh offline reading and returns the
+/// state it reports then, or null when the re-check fails (treated as still
+/// offline, so a real stop is never missed). A restart passes through offline
+/// on its way back up (Wings' boot sync can take seconds on big worlds), so
+/// alerting on the first offline reading alone fires false "Server stopped"
+/// alerts.
+Future<ServerState?> confirmedStateAfter(PterodactylApiClient client, String identifier, Duration delay) async {
+  await Future<void>.delayed(delay);
+  try {
+    return (await client.getResources(identifier)).currentState;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Carries a failed server's previous state into the current poll, so a
 /// transient error doesn't erase the baseline the next tick compares
 /// against. Servers with no previous state stay absent.
@@ -152,7 +167,8 @@ class BackgroundMonitor {
   /// One poll pass. [api] is injectable for tests; a created client is closed
   /// here, an injected one stays with its caller.
   @visibleForTesting
-  static Future<void> pollOnce(FlutterLocalNotificationsPlugin notifications, {PterodactylApiClient? api}) async {
+  static Future<void> pollOnce(FlutterLocalNotificationsPlugin notifications,
+      {PterodactylApiClient? api, Duration confirmDelay = const Duration(seconds: 20)}) async {
     final credentials = await Credentials.load();
     // Throw, so the notification says "Check failed" instead of a fresh "Last checked".
     if (credentials == null) throw StateError('Not logged in');
@@ -167,6 +183,10 @@ class BackgroundMonitor {
     try {
       final servers = await client.listServers();
       final currentStates = <String, String>{};
+      // Confirmations start without blocking the scan of later servers: a
+      // serial 20 s wait per newly offline server would delay their checks
+      // (and the busy guard skips the ticks in between), risking a missed stop.
+      final confirmations = <Future<void>>[];
       for (final server in servers) {
         final ServerState state;
         try {
@@ -178,20 +198,31 @@ class BackgroundMonitor {
         currentStates[server.identifier] = state.name;
 
         if (shouldNotifyOffline(lastStates[server.identifier], state)) {
-          try {
-            await notifications.show(
-              id: server.identifier.hashCode,
-              title: server.name,
-              body: 'Server stopped',
-              notificationDetails: const NotificationDetails(android: _channel),
-            );
-          } catch (_) {
-            // A failed alert must not skip the remaining servers or the
-            // baseline write below — otherwise the same stop alerts again
-            // on every tick, forever.
-          }
+          confirmations.add(() async {
+            final confirmed = await confirmedStateAfter(client, server.identifier, confirmDelay);
+            if (confirmed != null) {
+              // Persist what the re-check saw, not the transient offline reading:
+              // otherwise a later real stop compares against 'offline' and never alerts.
+              currentStates[server.identifier] = confirmed.name;
+            }
+            if (confirmed == null || confirmed == ServerState.offline) {
+              try {
+                await notifications.show(
+                  id: server.identifier.hashCode,
+                  title: server.name,
+                  body: 'Server stopped',
+                  notificationDetails: const NotificationDetails(android: _channel),
+                );
+              } catch (_) {
+                // A failed alert must not skip the remaining servers or the
+                // baseline write below — otherwise the same stop alerts again
+                // on every tick, forever.
+              }
+            }
+          }());
         }
       }
+      await Future.wait(confirmations);
       await _storage.write(key: _lastStatesKey, value: jsonEncode(currentStates));
     } finally {
       if (ownApi) client.close();
