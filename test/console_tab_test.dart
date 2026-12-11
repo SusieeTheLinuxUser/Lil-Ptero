@@ -268,6 +268,7 @@ void main() {
     expect(stripAnsiCodes('\x1B[38:2::255:0:0mred\x1B[0m'), 'red'); // colon-separated RGB params
     expect(stripAnsiCodes('\x1B]0;Server title\x07Ready'), 'Ready'); // OSC string, BEL-terminated
     expect(stripAnsiCodes('\x1B]2;title\x1B\\Done'), 'Done'); // OSC string, ST-terminated
+    expect(stripAnsiCodes('\x1B(BReady \x1B[0m\x1B7ok\x1B8'), 'Ready ok'); // tput sgr0 charset pick, save/restore cursor
     expect(stripAnsiCodes('plain line'), 'plain line');
   });
 
