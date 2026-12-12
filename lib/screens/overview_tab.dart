@@ -97,9 +97,10 @@ class _OverviewTabState extends State<OverviewTab> {
     setState(() => _busy = true);
     try {
       await _api.sendPower(widget.server.identifier, signal);
-      await _poll();
+      if (mounted) await _poll();
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      // The next successful stats poll must not erase a power failure.
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

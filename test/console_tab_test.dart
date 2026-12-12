@@ -328,6 +328,21 @@ void main() {
     expect(socketCount, 1, reason: 'switching tabs must not open a new socket');
     expect(find.text('hello from the server'), findsOneWidget,
         reason: 'the output must survive the tab switch');
+
+    // A reconnect can drop again before Wings sends any history.
+    socket.emit(const SocketClosed());
+    socket.emit(const AuthSuccess(firstAuth: true));
+    socket.emit(const SocketClosed());
+    await tester.pumpAndSettle();
+    expect(find.text('hello from the server'), findsOneWidget);
+    socket.emit(const AuthSuccess(firstAuth: true));
+    socket.emit(const ConsoleOutput('replayed line'));
+    socket.emit(const AuthSuccess()); // token renewal on the same connection
+    socket.emit(const ConsoleOutput('live line'));
+    await tester.pumpAndSettle();
+    expect(find.text('hello from the server'), findsNothing);
+    expect(find.text('replayed line'), findsOneWidget);
+    expect(find.text('live line'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

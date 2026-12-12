@@ -204,10 +204,14 @@ void main() {
       return http.Response(resourcesBody(), 200);
     });
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
 
     await tester.tap(find.widgetWithText(FilledButton, 'Start'));
     await tester.pumpAndSettle();
 
+    // A successful stats poll doesn't mean the failed power action succeeded.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     expect(find.text('Request failed (409)'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Start')).onPressed, isNotNull,
         reason: 'a failed action must not leave the buttons stuck');

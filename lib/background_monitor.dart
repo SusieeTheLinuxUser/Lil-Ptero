@@ -19,6 +19,16 @@ bool shouldNotifyOffline(String? previous, ServerState current) {
   return previous != null && previous != current.name && current == ServerState.offline;
 }
 
+// An unknown reading is no evidence that a server started or stopped.
+Future<ServerState?> _readState(PterodactylApiClient client, String identifier) async {
+  try {
+    final state = (await client.getResources(identifier)).currentState;
+    return state == ServerState.unknown ? null : state;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Re-checks a server [delay] after a fresh offline reading and returns the
 /// state it reports then, or null when the re-check fails (treated as still
 /// offline, so a real stop is never missed). A restart passes through offline
@@ -27,11 +37,7 @@ bool shouldNotifyOffline(String? previous, ServerState current) {
 /// alerts.
 Future<ServerState?> confirmedStateAfter(PterodactylApiClient client, String identifier, Duration delay) async {
   await Future<void>.delayed(delay);
-  try {
-    return (await client.getResources(identifier)).currentState;
-  } catch (_) {
-    return null;
-  }
+  return _readState(client, identifier);
 }
 
 /// Carries a failed server's previous state into the current poll, so a
@@ -187,14 +193,14 @@ class BackgroundMonitor {
       // serial 20 s wait per newly offline server would delay their checks
       // (and the busy guard skips the ticks in between), risking a missed stop.
       final confirmations = <Future<void>>[];
+      var checkedAny = false;
       for (final server in servers) {
-        final ServerState state;
-        try {
-          state = (await client.getResources(server.identifier)).currentState;
-        } catch (_) {
+        final state = await _readState(client, server.identifier);
+        if (state == null) {
           carryForwardPreviousState(currentStates, lastStates, server.identifier);
           continue;
         }
+        checkedAny = true;
         currentStates[server.identifier] = state.name;
 
         if (shouldNotifyOffline(lastStates[server.identifier], state)) {
@@ -224,6 +230,7 @@ class BackgroundMonitor {
       }
       await Future.wait(confirmations);
       await _storage.write(key: _lastStatesKey, value: jsonEncode(currentStates));
+      if (servers.isNotEmpty && !checkedAny) throw StateError('No server status available');
     } finally {
       if (ownApi) client.close();
     }
