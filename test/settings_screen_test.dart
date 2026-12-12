@@ -238,6 +238,26 @@ void main() {
     expect(find.text("Couldn't save that setting. Please try again."), findsOneWidget);
   });
 
+  testWidgets('Back during a slow disconnect cannot leave the server list signed in', (tester) async {
+    store['api_key'] = credentials.apiKey;
+    store['panel_url'] = credentials.panelUrl;
+    deleteGate = Completer<void>();
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('Servers'))));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push(MaterialPageRoute(builder: (_) => SettingsScreen(credentials: credentials)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Disconnect'));
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    deleteGate!.complete();
+    await tester.pumpAndSettle();
+    expect(store['api_key'], isNull);
+    expect(find.text('Connect to Pterodactyl'), findsOneWidget);
+    expect(navigator.canPop(), isFalse);
+  });
+
   testWidgets('disconnect clears the login and lands back on setup', (tester) async {
     NotificationPrefs.enabled.value = true;
     store['panel_url'] = 'https://panel.example.com';

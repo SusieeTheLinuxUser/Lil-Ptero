@@ -75,6 +75,24 @@ void main() {
     return null;
   }
 
+  test('a failed key write does not leave a partial login for startup to wipe', () async {
+    final store = {'accent_preset': 'purple'};
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      final key = args['key'] as String;
+      if (call.method == 'write') {
+        if (key == 'api_key') throw PlatformException(code: 'write_failed');
+        store[key] = args['value'] as String;
+      }
+      if (call.method == 'delete') store.remove(key);
+      return store[key];
+    });
+    const login = Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only');
+    await expectLater(Credentials.save(login), throwsA(isA<PlatformException>()));
+    expect(await Credentials.load(), isNull);
+    expect(store, {'accent_preset': 'purple'});
+  });
+
   test('a half-written save throws instead of reading as logged out', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, partialHandler);
     await expectLater(Credentials.load(), throwsA(isA<StateError>()));

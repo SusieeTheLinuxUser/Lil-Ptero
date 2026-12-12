@@ -87,7 +87,7 @@ class PterodactylApiClient {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException('Request failed (${response.statusCode})', statusCode: response.statusCode);
     }
-    if (response.body.isEmpty) return null;
+    if (response.bodyBytes.isEmpty) return null;
     try {
       return jsonDecode(response.body);
     } on FormatException {

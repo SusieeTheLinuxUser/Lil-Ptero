@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -159,6 +160,35 @@ void main() {
     expect(find.text('Invalid API key'), findsOneWidget);
     expect(calls, 1);
     expect(store, isEmpty);
+  });
+
+  testWidgets('two Connect taps before the next frame verify the login only once', (tester) async {
+    final response = Completer<http.Response>();
+    final client = api((request) {
+      requests.add(request.url.toString());
+      return response.future;
+    });
+    addTearDown(client.close);
+    await pumpSetup(tester, client: client);
+    await fillForm(tester, url: 'panel.example.com', key: 'test-only');
+    await tester.tap(find.text('Connect'));
+    await tester.tap(find.text('Connect'));
+    response.complete(http.Response('', 401));
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    expect(find.text('Invalid API key'), findsOneWidget);
+  });
+
+  testWidgets('Connect stays reachable with limited height and validation errors', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(640, 320));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await pumpSetup(tester);
+    await tester.ensureVisible(find.text('Connect'));
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Connect'));
+    expect(find.text('Connect').hitTestable(), findsOneWidget);
+    expect(find.text('Enter your API key'), findsOneWidget);
   });
 
   testWidgets('a valid setup saves the login and opens the server list', (tester) async {
