@@ -23,7 +23,15 @@ class Credentials {
 
   static Future<void> save(Credentials credentials) async {
     await _storage.write(key: _panelUrlKey, value: credentials.panelUrl);
-    await _storage.write(key: _apiKeyKey, value: credentials.apiKey);
+    try {
+      await _storage.write(key: _apiKeyKey, value: credentials.apiKey);
+    } catch (_) {
+      // Don't leave a partial login that would trigger a full reset at startup.
+      try {
+        await clear();
+      } catch (_) {} // Startup still handles interrupted or failed cleanup.
+      rethrow;
+    }
   }
 
   /// Wipes every saved value; used when saved data can't be decrypted

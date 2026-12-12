@@ -177,6 +177,14 @@ void main() {
     });
   }
 
+  test('invalid UTF-8 in a JSON response becomes a safe ApiException', () async {
+    final api = clientFor(http.Response.bytes([0xff], 200, headers: {'content-type': 'application/json'}));
+    await expectLater(
+      api.getResources('abc'),
+      throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Invalid response from panel')),
+    );
+  });
+
   test('an out-of-range number in the payload becomes a safe ApiException', () async {
     // jsonDecode maps 1e999 to infinity, so num.toInt() throws
     // UnsupportedError — not the TypeError the other junk payloads produce.

@@ -131,6 +131,30 @@ void main() {
           reason: 'the baseline write must happen so the same stop does not alert again next tick');
     });
 
+    test('no successful resource checks reports failure and keeps the last known state', () async {
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+        if (request.url.path == '/api/client') return http.Response(serversBody(['a']), 200);
+        return http.Response('', 503);
+      }));
+      addTearDown(api.close);
+
+      await expectLater(BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api),
+          throwsA(isA<StateError>()));
+      expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'running'});
+    });
+
+    test('an unknown reading between two offline polls does not repeat the alert', () async {
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'offline'});
+      final states = {'a': 'suspended', 'b': 'running'};
+      final api = apiFor(states, []);
+      addTearDown(api.close);
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api, confirmDelay: Duration.zero);
+      states['a'] = 'offline';
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api, confirmDelay: Duration.zero);
+      expect(shown, isEmpty);
+    });
+
     test('a fresh stop posts one notification for that server', () async {
       stored['background_monitor_last_states'] = jsonEncode({'a': 'running', 'b': 'running'});
       final polled = <String>[];
@@ -202,6 +226,19 @@ void main() {
           api: api, confirmDelay: Duration.zero);
 
       expect(shown, ['Server a']);
+    });
+
+    test('an unrecognized re-check cannot rule out the observed stop', () async {
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      var reads = 0;
+      final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+        if (request.url.path == '/api/client') return http.Response(serversBody(['a']), 200);
+        return http.Response(resourcesBody(++reads == 1 ? 'offline' : 'unknown'), 200);
+      }));
+      addTearDown(api.close);
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api, confirmDelay: Duration.zero);
+      expect(shown, ['Server a']);
+      expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'offline'});
     });
 
     test('a failed re-check still alerts, so a real stop is never missed', () async {

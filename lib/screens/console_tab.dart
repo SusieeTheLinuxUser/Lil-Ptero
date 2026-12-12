@@ -60,6 +60,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
   StreamSubscription<ConsoleEvent>? _subscription;
   Timer? _retryCountdown; // ticks the banner's "Reconnecting in Ns" down once per second
   final _lines = <String>[];
+  bool _awaitingReplay = false;
   final _commandController = TextEditingController();
   final _scrollController = ScrollController();
   bool _connecting = false;
@@ -125,9 +126,8 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
       case AuthSuccess(:final firstAuth):
         _retryCountdown?.cancel();
         setState(() {
-          // A fresh socket connection replays the log backlog right after its
-          // first auth; drop the old lines so the replay doesn't duplicate them.
-          if (firstAuth) _lines.clear();
+          // Keep the old lines if the socket drops before the replay arrives.
+          if (firstAuth) _awaitingReplay = true;
           _connecting = false;
           _connected = true;
           _retryIn = null;
@@ -143,6 +143,10 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
         final atBottom = !_scrollController.hasClients ||
             _scrollController.position.maxScrollExtent - _scrollController.position.pixels < 40;
         setState(() {
+          if (_awaitingReplay) {
+            _lines.clear();
+            _awaitingReplay = false;
+          }
           _lines.add(stripAnsiCodes(line));
           if (_lines.length > 500) _lines.removeAt(0);
         });

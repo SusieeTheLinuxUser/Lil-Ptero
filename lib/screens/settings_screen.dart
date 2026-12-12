@@ -7,17 +7,26 @@ import '../theme_prefs.dart';
 import '../update_prefs.dart';
 import 'setup_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   final Credentials credentials;
   const SettingsScreen({super.key, required this.credentials});
 
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _disconnecting = false;
+
   String get _maskedKey {
-    final key = credentials.apiKey;
+    final key = widget.credentials.apiKey;
     if (key.length <= 8) return '••••••••';
     return '${key.substring(0, 4)}••••••••${key.substring(key.length - 4)}';
   }
 
-  Future<void> _disconnect(BuildContext context) async {
+  Future<void> _disconnect() async {
+    if (_disconnecting) return;
+    setState(() => _disconnecting = true);
     // Stop the background watcher first so it doesn't keep running (and
     // look alive) with no credentials left to poll with.
     try {
@@ -34,14 +43,15 @@ class SettingsScreen extends StatelessWidget {
         // Both removal attempts failed: the user is still logged in, so
         // unlatch the shutdown — opt-ins must be accepted again.
         NotificationPrefs.newSession();
-        if (!context.mounted) return;
+        if (!mounted) return;
+        setState(() => _disconnecting = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("Couldn't remove your saved login. Please try again.")),
         );
         return;
       }
     }
-    if (!context.mounted) return;
+    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const SetupScreen()),
       (route) => false,
@@ -54,11 +64,16 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Keep Settings mounted until it can remove the authenticated routes.
+    return PopScope(canPop: !_disconnecting, child: _settings(context));
+  }
+
+  Widget _settings(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         children: [
-          ListTile(title: const Text('Panel URL'), subtitle: Text(credentials.panelUrl)),
+          ListTile(title: const Text('Panel URL'), subtitle: Text(widget.credentials.panelUrl)),
           ListTile(title: const Text('API Key'), subtitle: Text(_maskedKey)),
           const Divider(),
           const Padding(
@@ -153,8 +168,8 @@ class SettingsScreen extends StatelessWidget {
           const Divider(),
           ListTile(
             leading: const Icon(Icons.logout),
-            title: const Text('Disconnect'),
-            onTap: () => _disconnect(context),
+            title: Text(_disconnecting ? 'Disconnecting…' : 'Disconnect'),
+            onTap: _disconnecting ? null : _disconnect,
           ),
         ],
       ),
