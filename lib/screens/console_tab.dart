@@ -107,7 +107,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
     _subscription = socket.events.listen(_handleEvent);
     try {
       await socket.connect();
-    } catch (_) {
+    } catch (e) {
       await _subscription?.cancel();
       await socket.dispose();
       _subscription = null;
@@ -115,7 +115,10 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
       if (!mounted) return;
       setState(() {
         _connecting = false;
-        _error = 'Could not connect to console';
+        // Show the panel's own reason when there is one (revoked key, rate
+        // limit, insecure console URL); ApiException messages are pinned to
+        // never carry credentials or URLs. Anything else stays generic.
+        _error = e is ApiException ? e.message : 'Could not connect to console';
       });
     }
   }
