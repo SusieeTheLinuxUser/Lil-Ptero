@@ -34,6 +34,15 @@ class _StubSocket extends ConsoleSocket {
   void sendCommand(String command) {}
 }
 
+/// A socket whose connect() always fails with a non-panel (transport) error,
+/// to exercise the generic console error path.
+class _FailingSocket extends ConsoleSocket {
+  _FailingSocket(super.apiClient, super.serverIdentifier);
+
+  @override
+  Future<void> connect() async => throw StateError('test-only transport failure');
+}
+
 /// A mock HTTP client that records [close] calls, so tests can tell whether
 /// the widget closed the API client it was given. Like a real client, it
 /// refuses requests after close.
@@ -88,7 +97,8 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
     expect(requests, 1);
-    expect(find.text('Could not connect to console'), findsOneWidget);
+    // A 401 from the panel carries its own message into the banner.
+    expect(find.text('Invalid API key'), findsOneWidget);
 
     // Both taps arrive before the next frame removes the reconnect button.
     await tester.tap(find.text('Reconnect'));
@@ -101,8 +111,69 @@ void main() {
     await tester.pump();
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
-    expect(find.text('Could not connect to console'), findsOneWidget);
+    expect(find.text('Panel returned an insecure console URL'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a rate-limited console shows the panel error, not a generic one', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 429)),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(
+        find.text('Panel is rate limiting requests. Please wait and try again.'), findsOneWidget);
+    expect(find.text('Could not connect to console'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a non-panel connect failure keeps the generic console error', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (api, identifier) => _FailingSocket(api, identifier),
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(find.text('Could not connect to console'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
