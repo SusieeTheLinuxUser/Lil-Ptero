@@ -39,6 +39,29 @@ void main() {
     expect(currentStates, isEmpty);
   });
 
+  group('parseLastStates', () {
+    test('null reads as no baseline', () {
+      expect(parseLastStates(null), isEmpty);
+    });
+
+    test('a valid stored map round-trips', () {
+      expect(parseLastStates('{"a":"running","b":"offline"}'), {'a': 'running', 'b': 'offline'});
+    });
+
+    test('corrupt JSON reads as an empty baseline instead of throwing', () {
+      expect(parseLastStates('{not json'), isEmpty);
+    });
+
+    test('a non-map JSON value reads as empty', () {
+      expect(parseLastStates('[1,2]'), isEmpty);
+      expect(parseLastStates('42'), isEmpty);
+    });
+
+    test('entries with non-string values are dropped', () {
+      expect(parseLastStates('{"a":"running","b":5}'), {'a': 'running'});
+    });
+  });
+
   group('pollOnce', () {
     TestWidgetsFlutterBinding.ensureInitialized();
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -268,6 +291,35 @@ void main() {
         BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api),
         throwsA(isA<StateError>()),
       );
+    });
+
+    test('a corrupt stored baseline does not kill the poll: it re-baselines and repairs the value', () async {
+      // Before the fix this threw on every tick ("Check failed" forever) and
+      // the baseline write below was never reached, so the watcher never
+      // recovered and never alerted again.
+      stored['background_monitor_last_states'] = '{not json';
+      final polled = <String>[];
+      final api = apiFor({'a': 'running'}, polled);
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api, confirmDelay: Duration.zero);
+
+      expect(polled, ['a'], reason: 'the poll must still reach the panel');
+      expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'running'},
+          reason: 'the baseline write repairs the unreadable value');
+    });
+
+    test('a corrupt baseline plus a fresh offline reading does not alert', () async {
+      // No readable previous state means nothing to compare against: the
+      // stop must not fire a possibly-stale alert.
+      stored['background_monitor_last_states'] = '42';
+      final api = apiFor({'a': 'offline'}, <String>[]);
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api, confirmDelay: Duration.zero);
+
+      expect(shown, isEmpty);
+      expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'offline'});
     });
   });
 

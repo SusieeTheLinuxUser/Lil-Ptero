@@ -93,7 +93,11 @@ class _OverviewTabState extends State<OverviewTab> {
       );
       if (confirmed != true) return;
     }
-    if (!mounted) return; // the screen can be popped while the dialog was up
+    // The screen can be popped while the dialog was up — and a second tap's
+    // own dialog can resolve after this invocation already started its action
+    // (both taps passed the _busy check before either set it). Never send a
+    // second power request for it.
+    if (_busy || !mounted) return;
     setState(() => _busy = true);
     try {
       await _api.sendPower(widget.server.identifier, signal);

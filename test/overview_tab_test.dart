@@ -168,6 +168,39 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('two Stop taps in the same frame send only one stop request', (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    final powerGate = Completer<http.Response>();
+    var powerRequests = 0;
+    await pumpOverview(tester, server: server, onRequest: (request) async {
+      if (request.method == 'POST') {
+        powerRequests++;
+        return powerGate.future;
+      }
+      return http.Response(resourcesBody(), 200);
+    });
+    await tester.pumpAndSettle();
+
+    // No pump between the taps: both pass the _busy check (it runs before the
+    // dialog) and each pushes its own confirmation dialog.
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Stop'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Stop'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNWidgets(2));
+
+    // Confirm the top dialog, then the one stacked underneath it: the second
+    // _power body must not send another stop request.
+    await tester.tap(find.descendant(of: find.byType(AlertDialog).last, matching: find.text('Stop')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Stop')));
+    await tester.pumpAndSettle();
+
+    expect(powerRequests, 1);
+
+    powerGate.complete(http.Response('', 204));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('stopping asks for confirmation and cancel sends nothing', (tester) async {
     const server = PteroServer(identifier: 'abc', name: 'Survival');
     var powerRequests = 0;

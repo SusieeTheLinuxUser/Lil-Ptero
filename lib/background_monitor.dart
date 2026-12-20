@@ -49,6 +49,29 @@ void carryForwardPreviousState(
   if (previous != null) currentStates[identifier] = previous;
 }
 
+/// Parses the persisted last-known-states map. A corrupt or foreign stored
+/// value reads as an empty baseline instead of throwing: without a readable
+/// baseline the poll records fresh states without alerting, and the baseline
+/// write at the end of a successful poll replaces the bad value — so the
+/// watcher recovers instead of failing every tick with "Check failed" forever.
+Map<String, String> parseLastStates(String? raw) {
+  final states = <String, String>{};
+  if (raw == null) return states;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      for (final entry in decoded.entries) {
+        if (entry.key is String && entry.value is String) {
+          states[entry.key as String] = entry.value as String;
+        }
+      }
+    }
+  } on FormatException {
+    // Not JSON: treat as no baseline.
+  }
+  return states;
+}
+
 /// Posts the liveness text to the persistent notification, swallowing any
 /// rejection (the service stopping, Android refusing the notification): a
 /// tick must never end in an unhandled async error in the isolate. [post] is
@@ -179,10 +202,7 @@ class BackgroundMonitor {
     // Throw, so the notification says "Check failed" instead of a fresh "Last checked".
     if (credentials == null) throw StateError('Not logged in');
 
-    final lastStatesRaw = await _storage.read(key: _lastStatesKey);
-    final lastStates = lastStatesRaw == null
-        ? <String, String>{}
-        : (jsonDecode(lastStatesRaw) as Map).cast<String, String>();
+    final lastStates = parseLastStates(await _storage.read(key: _lastStatesKey));
 
     final ownApi = api == null;
     final client = api ?? PterodactylApiClient(credentials);

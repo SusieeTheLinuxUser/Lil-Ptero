@@ -196,8 +196,10 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
   void _send() {
     final text = _commandController.text.trim();
     if (text.isEmpty || _socket == null) return;
-    _socket!.sendCommand(text);
-    _commandController.clear();
+    // Clear only when the socket actually took the command: if it dropped but
+    // the close event hasn't been processed yet, the text stays in the field
+    // so the command isn't lost.
+    if (_socket!.sendCommand(text)) _commandController.clear();
   }
 
   void _reconnect() {
