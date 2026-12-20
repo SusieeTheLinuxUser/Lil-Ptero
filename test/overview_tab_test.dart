@@ -168,7 +168,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('two Stop taps in the same frame send only one stop request', (tester) async {
+  testWidgets('two Stop invocations in the same frame send only one stop request', (tester) async {
     const server = PteroServer(identifier: 'abc', name: 'Survival');
     final powerGate = Completer<http.Response>();
     var powerRequests = 0;
@@ -181,10 +181,14 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    // No pump between the taps: both pass the _busy check (it runs before the
-    // dialog) and each pushes its own confirmation dialog.
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Stop'));
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Stop'));
+    // Two taps landing in the same frame (input queued behind a janky frame)
+    // invoke onPressed twice before the first dialog's barrier is rendered;
+    // calling the callback twice with no pump in between reproduces that.
+    // Both pass the _busy check (it runs before the dialog) and each pushes
+    // its own confirmation dialog.
+    final onPressed = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Stop')).onPressed!;
+    onPressed();
+    onPressed();
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNWidgets(2));
 
