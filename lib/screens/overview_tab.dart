@@ -31,6 +31,7 @@ class _OverviewTabState extends State<OverviewTab> {
   ServerResources? _resources;
   String? _error;
   bool _busy = false;
+  bool _confirming = false; // a confirmation dialog is up
   bool _polling = false;
 
   @override
@@ -77,9 +78,13 @@ class _OverviewTabState extends State<OverviewTab> {
   Future<void> _power(String signal) async {
     // The buttons disable on the next rebuild, but a second tap in the same
     // frame runs before that: without this guard it would send a second
-    // power request.
-    if (_busy) return;
+    // power request. _confirming covers the confirmation-dialog window below,
+    // so two taps can never open two stacked dialogs either.
+    if (_busy || _confirming) return;
     if (signal == 'stop' || signal == 'restart' || signal == 'kill') {
+      // Set synchronously, before the dialog is up: a second same-frame tap
+      // must not push a second dialog behind this one.
+      setState(() => _confirming = true);
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -91,9 +96,13 @@ class _OverviewTabState extends State<OverviewTab> {
           ],
         ),
       );
+      if (mounted) setState(() => _confirming = false);
       if (confirmed != true) return;
     }
-    if (!mounted) return; // the screen can be popped while the dialog was up
+    // The screen can be popped while the dialog was up — and another
+    // invocation could have started its action in the meantime. Never send a
+    // second power request for it.
+    if (_busy || !mounted) return;
     setState(() => _busy = true);
     try {
       await _api.sendPower(widget.server.identifier, signal);

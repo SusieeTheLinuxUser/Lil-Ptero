@@ -168,6 +168,41 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('two Stop invocations in the same frame open one dialog and send one stop request', (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    final powerGate = Completer<http.Response>();
+    var powerRequests = 0;
+    await pumpOverview(tester, server: server, onRequest: (request) async {
+      if (request.method == 'POST') {
+        powerRequests++;
+        return powerGate.future;
+      }
+      return http.Response(resourcesBody(), 200);
+    });
+    await tester.pumpAndSettle();
+
+    // Two taps landing in the same frame (input queued behind a janky frame)
+    // invoke onPressed twice before the first dialog's barrier is rendered;
+    // calling the callback twice with no pump in between reproduces that.
+    // The second invocation must be refused before it can push a second
+    // dialog (on the old code both pushed one and confirming both sent two
+    // stop requests).
+    final onPressed = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Stop')).onPressed!;
+    onPressed();
+    onPressed();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget,
+        reason: 'a second same-frame tap must not open a second confirmation dialog');
+
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Stop')));
+    await tester.pumpAndSettle();
+
+    expect(powerRequests, 1);
+
+    powerGate.complete(http.Response('', 204));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('stopping asks for confirmation and cancel sends nothing', (tester) async {
     const server = PteroServer(identifier: 'abc', name: 'Survival');
     var powerRequests = 0;

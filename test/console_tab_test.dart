@@ -31,7 +31,17 @@ class _StubSocket extends ConsoleSocket {
   }
 
   @override
-  void sendCommand(String command) {}
+  bool sendCommand(String command) => true;
+}
+
+/// A stub socket that refuses every command, the way a real socket does when
+/// it is no longer authenticated (e.g. dropped but the close event has not
+/// been processed yet).
+class _RejectingSocket extends _StubSocket {
+  _RejectingSocket(super.apiClient, super.serverIdentifier);
+
+  @override
+  bool sendCommand(String command) => false;
 }
 
 /// A socket whose connect() always fails with a non-panel (transport) error,
@@ -331,6 +341,77 @@ void main() {
       throwsA(isA<ApiException>().having(
           (e) => e.message, 'message', 'Could not reach panel. Check your connection and try again.')),
     );
+  });
+
+  testWidgets('a command the socket accepts clears the field', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    await tester.pump(); // delivers the event, schedules the frame
+    await tester.pump(); // renders the connected console
+    await tester.enterText(find.byType(TextField), 'say hi');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a command the socket refuses stays in the field instead of being lost', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _RejectingSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    await tester.pump(); // delivers the event, schedules the frame
+    await tester.pump(); // renders the connected console
+    await tester.enterText(find.byType(TextField), 'say hi');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'say hi',
+        reason: 'a command the socket could not take must stay in the field so the user can retry');
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   test('ANSI escape sequences are stripped from console lines', () {

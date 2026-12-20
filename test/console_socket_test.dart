@@ -299,11 +299,11 @@ void main() {
     final frames = StreamIterator(peer);
     addTearDown(frames.cancel);
     expect(await frames.moveNext(), isTrue); // Initial auth frame.
-    console.sendCommand('before-auth');
+    expect(console.sendCommand('before-auth'), isFalse, reason: 'not authenticated yet');
     final authenticated = console.events.firstWhere((event) => event is AuthSuccess);
     peer.add('{"event":"auth success"}');
     await authenticated;
-    console.sendCommand('after-auth');
+    expect(console.sendCommand('after-auth'), isTrue);
     // The socket asks for the log backlog between auth and the command.
     expect(await frames.moveNext(), isTrue);
     expect(jsonDecode(frames.current as String)['event'], 'send logs');

@@ -272,12 +272,23 @@ class ConsoleSocket {
     });
   }
 
-  void sendCommand(String command) {
-    if (_disposed || state != ConsoleConnectionState.authenticated) return;
-    _socket?.add(jsonEncode({
-      'event': 'send command',
-      'args': [command],
-    }));
+  /// Queues a console command. Returns false when nothing was sent — not
+  /// authenticated, disposed, or the socket closed between the state check
+  /// and the write (that close is reported as [SocketClosed] anyway) — so the
+  /// caller can keep the text instead of losing it, and no StateError escapes.
+  bool sendCommand(String command) {
+    if (_disposed || state != ConsoleConnectionState.authenticated) return false;
+    final socket = _socket;
+    if (socket == null) return false;
+    try {
+      socket.add(jsonEncode({
+        'event': 'send command',
+        'args': [command],
+      }));
+    } on StateError {
+      return false;
+    }
+    return true;
   }
 
   Future<void> dispose() async {
