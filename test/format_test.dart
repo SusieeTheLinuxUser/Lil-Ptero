@@ -85,6 +85,19 @@ void main() {
       expect(normalizePanelUrl('https://alice:s3cret@panel.example.com'), 'https://panel.example.com');
       expect(normalizePanelUrl('https://u:p@ss@panel.example.com:8443/p/'), 'https://panel.example.com:8443/p');
     });
+    test('a backslash before @ does not rewrite the host', () {
+      // Dart's Uri (like a browser) reads '\' as a path separator in http(s)
+      // URLs, so in 'https://panel.example.com\@evil.example' the host is
+      // panel.example.com and '\@evil.example' is the path. Reading the
+      // authority up to the next '/' only would take 'panel.example.com\@evil.example'
+      // as the authority, strip at the '@', and send the API key to evil.example.
+      final normalized = normalizePanelUrl(r'https://panel.example.com\@evil.example');
+      expect(Uri.parse(normalized).host, 'panel.example.com');
+      expect(Uri.parse(normalizePanelUrl(r'https://panel.example.com\@evil.example:8443/p?x=1')).host,
+          'panel.example.com');
+      // A real userinfo part (no backslash) is still dropped, keeping the host.
+      expect(Uri.parse(normalizePanelUrl('https://panel.example.com@evil.example')).host, 'evil.example');
+    });
     test('keeps port and IPv6 host while stripping the query', () {
       expect(normalizePanelUrl('https://[::1]:8080/x?y'), 'https://[::1]:8080/x');
     });

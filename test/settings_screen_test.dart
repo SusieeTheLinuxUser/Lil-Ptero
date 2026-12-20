@@ -28,6 +28,7 @@ void main() {
   var notificationsGranted = true; // the answer to requestNotificationsPermission
   var failStorageWrites = false; // simulate a failing secure-storage write
   var failStorageDeletes = false; // simulate credential removal failing
+  var failNextDelete = false; // the next delete fails once, then deletes work again
   var failConfigure = false; // simulate the background service rejecting configure()
   Completer<void>? deleteGate; // when set, delete/deleteAll hang until it completes
 
@@ -40,6 +41,7 @@ void main() {
     notificationsGranted = true;
     failStorageWrites = false;
     failStorageDeletes = false;
+    failNextDelete = false;
     failConfigure = false;
     deleteGate = null;
     ThemePrefs.accent.value = AccentPreset.green;
@@ -58,7 +60,10 @@ void main() {
           if (key != null && value != null) store[key] = value;
           return null;
         case 'delete':
-          if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
+          if (failStorageDeletes || failNextDelete) {
+            failNextDelete = false;
+            throw PlatformException(code: 'test_delete_failure');
+          }
           if (deleteGate != null) await deleteGate!.future;
           store.remove(key);
           return null;
@@ -297,10 +302,33 @@ void main() {
     expect(find.text('Connect to Pterodactyl'), findsOneWidget);
   });
 
+  testWidgets('a transient delete failure falls back to scoped deletes and keeps other preferences', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    store['accent_preset'] = 'purple';
+    store['update_check_enabled'] = 'false';
+    failNextDelete = true; // the first delete inside Credentials.clear() fails once
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Connect to Pterodactyl'), findsOneWidget);
+    expect(store['panel_url'], isNull);
+    expect(store['api_key'], isNull);
+    // The fallback must remove the login without deleteAll, which would wipe
+    // the accent color and the update opt-out along with it.
+    expect(store['accent_preset'], 'purple');
+    expect(store['update_check_enabled'], 'false');
+  });
+
   testWidgets('a disconnect that fails to remove the login keeps opt-ins allowed', (tester) async {
     store['panel_url'] = 'https://panel.example.com';
     store['api_key'] = 'ptlc_TESTKEY0000';
-    failStorageDeletes = true; // both Credentials.clear() and Credentials.reset() fail
+    failStorageDeletes = true; // both Credentials.clear() and Credentials.clearLogin() fail
     await pumpSettings(tester);
 
     await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,

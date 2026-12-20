@@ -98,6 +98,51 @@ void main() {
     await expectLater(Credentials.load(), throwsA(isA<StateError>()));
   });
 
+  test('clearLogin removes only the login keys and never calls deleteAll', () async {
+    final store = {
+      'panel_url': 'https://panel.example.com',
+      'api_key': 'test-only',
+      'accent_preset': 'purple',
+      'update_check_enabled': 'false',
+    };
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      final args = call.arguments as Map;
+      final key = args['key'] as String;
+      if (call.method == 'delete') store.remove(key);
+      if (call.method == 'read') return store[key];
+      if (call.method == 'deleteAll') store.clear();
+      return null;
+    });
+    await Credentials.clearLogin();
+    expect(calls.where((m) => m == 'delete'), hasLength(2));
+    expect(calls, isNot(contains('deleteAll')), reason: 'a login removal must not wipe unrelated preferences');
+    expect(store, {'accent_preset': 'purple', 'update_check_enabled': 'false'});
+  });
+
+  test('clearLogin tolerates one failed delete and throws only when both fail', () async {
+    var failDeletes = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      final args = call.arguments as Map;
+      final key = args['key'] as String;
+      if (call.method == 'delete') {
+        if (failDeletes > 0) {
+          failDeletes--;
+          throw PlatformException(code: 'delete_failed');
+        }
+        calls.add('removed:$key');
+      }
+      return null;
+    });
+    failDeletes = 1; // the first delete fails, the second key still gets removed
+    await Credentials.clearLogin(); // must not throw: one key was removed
+    expect(calls.where((m) => m.startsWith('removed:')), hasLength(1));
+
+    failDeletes = 2; // both deletes fail
+    await expectLater(Credentials.clearLogin(), throwsA(isA<PlatformException>()));
+  });
+
   testWidgets('a half-written saved login shows setup with the notice and wipes storage', (
     WidgetTester tester,
   ) async {

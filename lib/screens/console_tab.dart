@@ -81,8 +81,9 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
   void dispose() {
     widget.tabController.removeListener(_onTabChanged);
     _retryCountdown?.cancel();
-    _subscription?.cancel();
-    _socket?.dispose();
+    // Teardown futures must not escape as unhandled async errors.
+    unawaited(_subscription?.cancel().catchError((Object _) {}));
+    unawaited(_socket?.dispose().catchError((Object _) {}));
     _commandController.dispose();
     _scrollController.dispose();
     if (_ownApiClient) _api.close();
@@ -136,10 +137,12 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
           _retryIn = null;
         });
       case TokenExpiring():
-        setState(() {
-          _connecting = true;
-          _connected = false;
-        });
+        // A routine in-place token refresh is not a reconnect: keep the
+        // console and the command field as they are. The socket refuses
+        // commands until re-authenticated (sendCommand returns false and the
+        // field keeps the text), and a failed refresh still ends in
+        // SocketClosed, which shows the banner below.
+        break;
       case ConsoleOutput(:final line):
         // Follow new output only when the user is already at the bottom;
         // otherwise reading older lines would be impossible on a chatty server.
@@ -205,8 +208,9 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
   void _reconnect() {
     if (_connecting) return;
     _retryCountdown?.cancel();
-    _subscription?.cancel();
-    _socket?.dispose();
+    // Teardown futures must not escape as unhandled async errors.
+    unawaited(_subscription?.cancel().catchError((Object _) {}));
+    unawaited(_socket?.dispose().catchError((Object _) {}));
     _socket = null;
     setState(() {
       _lines.clear();

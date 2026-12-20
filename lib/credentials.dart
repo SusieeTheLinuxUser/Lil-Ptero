@@ -35,11 +35,29 @@ class Credentials {
   }
 
   /// Wipes every saved value; used when saved data can't be decrypted
-  /// (e.g. after a backup restore).
+  /// (e.g. after a backup restore), where every value is unreadable anyway.
   static Future<void> reset() => _storage.deleteAll();
 
   static Future<void> clear() async {
     await _storage.delete(key: _panelUrlKey);
     await _storage.delete(key: _apiKeyKey);
+  }
+
+  /// Removes only the saved login, trying each key independently and throwing
+  /// only when neither could be deleted. Unlike [reset] (deleteAll) this never
+  /// touches unrelated preferences (accent, update and watcher opt-ins), so a
+  /// disconnect fallback must use it: one failed delete must not wipe them all.
+  static Future<void> clearLogin() async {
+    Object? error;
+    var removed = 0;
+    for (final key in [_panelUrlKey, _apiKeyKey]) {
+      try {
+        await _storage.delete(key: key);
+        removed++;
+      } catch (e) {
+        error ??= e;
+      }
+    }
+    if (removed == 0) throw error ?? StateError('Could not remove the saved login');
   }
 }

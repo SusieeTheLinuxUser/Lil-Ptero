@@ -53,6 +53,14 @@ class _FailingSocket extends ConsoleSocket {
   Future<void> connect() async => throw StateError('test-only transport failure');
 }
 
+/// A socket whose dispose() always fails, to prove teardown errors stay handled.
+class _ThrowingDisposeSocket extends _StubSocket {
+  _ThrowingDisposeSocket(super.apiClient, super.serverIdentifier);
+
+  @override
+  Future<void> dispose() async => throw StateError('test-only dispose failure');
+}
+
 /// A mock HTTP client that records [close] calls, so tests can tell whether
 /// the widget closed the API client it was given. Like a real client, it
 /// refuses requests after close.
@@ -546,5 +554,87 @@ void main() {
     await tester.pump();
     expect(bottom(), scrolledUp, reason: 'scrolled up, a new line must not auto-scroll');
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a token refresh keeps the console and the command field as they are', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    socket.emit(const ConsoleOutput('hello from the server'));
+    await tester.pump(); // delivers the events, schedules the frame
+    await tester.pump(); // renders the connected console
+    expect(find.text('hello from the server'), findsOneWidget);
+
+    // Routine in-place token renewal: the console must not turn into a
+    // spinner and the command field must stay enabled.
+    socket.emit(const TokenExpiring());
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('hello from the server'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+    expect(find.byType(MaterialBanner), findsNothing);
+
+    // Re-auth on the same socket keeps everything connected.
+    socket.emit(const AuthSuccess());
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('hello from the server'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a failing socket dispose during teardown stays a handled error', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _ThrowingDisposeSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink()); // disposes the tab, whose socket dispose() throws
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(tester.takeException(), isNull,
+        reason: 'a rejected teardown future must not escape as an unhandled async error');
   });
 }

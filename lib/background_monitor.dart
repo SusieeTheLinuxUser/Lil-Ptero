@@ -98,6 +98,10 @@ void backgroundServiceEntrypoint(ServiceInstance service) {
   // so a failed clear shows "Check failed" and is retried, never skipped.
   var baselineCleared = false;
 
+  // Stops already alerted in this run, so a failed baseline write cannot make
+  // the same stop alert again on every tick.
+  final alertedThisRun = <String>{};
+
   var busy = false;
   Future<void> tick() async {
     if (busy) return; // skip the tick while the previous one is still running
@@ -111,7 +115,7 @@ void backgroundServiceEntrypoint(ServiceInstance service) {
           await BackgroundMonitor._storage.delete(key: BackgroundMonitor._lastStatesKey);
           baselineCleared = true;
         }
-        await BackgroundMonitor.pollOnce(notifications);
+        await BackgroundMonitor.pollOnce(notifications, alreadyAlerted: alertedThisRun);
         status = 'Last checked $clock';
       } catch (_) {
         status = 'Check failed at $clock';
@@ -194,15 +198,27 @@ class BackgroundMonitor {
   }
 
   /// One poll pass. [api] is injectable for tests; a created client is closed
-  /// here, an injected one stays with its caller.
+  /// here, an injected one stays with its caller. [alreadyAlerted] carries the
+  /// stops this run has already alerted on, so a failed baseline write cannot
+  /// re-alert the same stop on every tick.
   @visibleForTesting
   static Future<void> pollOnce(FlutterLocalNotificationsPlugin notifications,
-      {PterodactylApiClient? api, Duration confirmDelay = const Duration(seconds: 20)}) async {
+      {PterodactylApiClient? api,
+      Duration confirmDelay = const Duration(seconds: 20),
+      Set<String>? alreadyAlerted}) async {
     final credentials = await Credentials.load();
     // Throw, so the notification says "Check failed" instead of a fresh "Last checked".
     if (credentials == null) throw StateError('Not logged in');
 
-    final lastStates = parseLastStates(await _storage.read(key: _lastStatesKey));
+    // A failed read is no baseline, not a dead watcher: the poll still reaches
+    // the panel and the baseline write at the end repairs the stored value.
+    String? rawLastStates;
+    try {
+      rawLastStates = await _storage.read(key: _lastStatesKey);
+    } catch (_) {
+      rawLastStates = null;
+    }
+    final lastStates = parseLastStates(rawLastStates);
 
     final ownApi = api == null;
     final client = api ?? PterodactylApiClient(credentials);
@@ -223,7 +239,8 @@ class BackgroundMonitor {
         checkedAny = true;
         currentStates[server.identifier] = state.name;
 
-        if (shouldNotifyOffline(lastStates[server.identifier], state)) {
+        if (shouldNotifyOffline(lastStates[server.identifier], state) &&
+            (alreadyAlerted == null || !alreadyAlerted.contains(server.identifier))) {
           confirmations.add(() async {
             final confirmed = await confirmedStateAfter(client, server.identifier, confirmDelay);
             if (confirmed != null) {
@@ -232,6 +249,9 @@ class BackgroundMonitor {
               currentStates[server.identifier] = confirmed.name;
             }
             if (confirmed == null || confirmed == ServerState.offline) {
+              // Remember the alert for this run even if the baseline write below
+              // fails: otherwise the same stop alerts again on every tick, forever.
+              alreadyAlerted?.add(server.identifier);
               try {
                 await notifications.show(
                   id: server.identifier.hashCode,

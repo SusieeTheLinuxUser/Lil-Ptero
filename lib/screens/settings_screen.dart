@@ -38,7 +38,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await Credentials.clear();
     } catch (_) {
       try {
-        await Credentials.reset();
+        // Scoped to the two login keys: reset() (deleteAll) would also wipe
+        // the accent, update and watcher preferences.
+        await Credentials.clearLogin();
       } catch (_) {
         // Both removal attempts failed: the user is still logged in, so
         // unlatch the shutdown — opt-ins must be accepted again.
