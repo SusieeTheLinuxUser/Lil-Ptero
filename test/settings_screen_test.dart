@@ -29,6 +29,7 @@ void main() {
   var failStorageWrites = false; // simulate a failing secure-storage write
   var failStorageDeletes = false; // simulate credential removal failing
   var failNextDelete = false; // the next delete fails once, then deletes work again
+  var failApiKeyDeletes = false; // every api_key delete fails (the key is the secret)
   var failConfigure = false; // simulate the background service rejecting configure()
   Completer<void>? deleteGate; // when set, delete/deleteAll hang until it completes
 
@@ -42,6 +43,7 @@ void main() {
     failStorageWrites = false;
     failStorageDeletes = false;
     failNextDelete = false;
+    failApiKeyDeletes = false;
     failConfigure = false;
     deleteGate = null;
     ThemePrefs.accent.value = AccentPreset.green;
@@ -60,7 +62,7 @@ void main() {
           if (key != null && value != null) store[key] = value;
           return null;
         case 'delete':
-          if (failStorageDeletes || failNextDelete) {
+          if (failStorageDeletes || failNextDelete || (key == 'api_key' && failApiKeyDeletes)) {
             failNextDelete = false;
             throw PlatformException(code: 'test_delete_failure');
           }
@@ -323,6 +325,26 @@ void main() {
     // the accent color and the update opt-out along with it.
     expect(store['accent_preset'], 'purple');
     expect(store['update_check_enabled'], 'false');
+  });
+
+  testWidgets('a disconnect whose api-key delete keeps failing aborts instead of logging out with the key stored', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    store['accent_preset'] = 'purple';
+    failApiKeyDeletes = true; // clear() removes panel_url, then clearLogin() cannot remove the key
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // Not logged out: the secret must not survive an acknowledged disconnect.
+    expect(find.text('Connect to Pterodactyl'), findsNothing);
+    expect(find.text("Couldn't remove your saved login. Please try again."), findsOneWidget);
+    expect(store['api_key'], 'ptlc_TESTKEY0000');
+    expect(store['accent_preset'], 'purple', reason: 'an aborted disconnect must not wipe preferences either');
   });
 
   testWidgets('a disconnect that fails to remove the login keeps opt-ins allowed', (tester) async {

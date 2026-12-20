@@ -238,6 +238,9 @@ class BackgroundMonitor {
         }
         checkedAny = true;
         currentStates[server.identifier] = state.name;
+        // The server is seen not-offline: a later stop is a new outage and must
+        // be able to alert again, even within the same service run.
+        if (state != ServerState.offline) alreadyAlerted?.remove(server.identifier);
 
         if (shouldNotifyOffline(lastStates[server.identifier], state) &&
             (alreadyAlerted == null || !alreadyAlerted.contains(server.identifier))) {
@@ -247,6 +250,7 @@ class BackgroundMonitor {
               // Persist what the re-check saw, not the transient offline reading:
               // otherwise a later real stop compares against 'offline' and never alerts.
               currentStates[server.identifier] = confirmed.name;
+              if (confirmed != ServerState.offline) alreadyAlerted?.remove(server.identifier);
             }
             if (confirmed == null || confirmed == ServerState.offline) {
               // Remember the alert for this run even if the baseline write below

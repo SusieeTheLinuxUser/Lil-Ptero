@@ -120,7 +120,7 @@ void main() {
     expect(store, {'accent_preset': 'purple', 'update_check_enabled': 'false'});
   });
 
-  test('clearLogin tolerates one failed delete and throws only when both fail', () async {
+  test('clearLogin throws unless both login keys were removed', () async {
     var failDeletes = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
@@ -135,12 +135,13 @@ void main() {
       }
       return null;
     });
-    failDeletes = 1; // the first delete fails, the second key still gets removed
-    await Credentials.clearLogin(); // must not throw: one key was removed
+    failDeletes = 1; // one key survives: a half-written login must abort the disconnect
+    await expectLater(Credentials.clearLogin(), throwsA(isA<PlatformException>()));
     expect(calls.where((m) => m.startsWith('removed:')), hasLength(1));
 
-    failDeletes = 2; // both deletes fail
-    await expectLater(Credentials.clearLogin(), throwsA(isA<PlatformException>()));
+    failDeletes = 0; // both deletes succeed
+    await Credentials.clearLogin();
+    expect(calls.where((m) => m.startsWith('removed:')), hasLength(3));
   });
 
   testWidgets('a half-written saved login shows setup with the notice and wipes storage', (

@@ -373,6 +373,30 @@ void main() {
       );
       expect(shown, ['Server a'], reason: 'the same stop must not alert again every tick');
     });
+
+    test('a server that recovers and stops again alerts both times in one run', () async {
+      // The alerted set must track the outage, not the server: after an
+      // observed non-offline reading, a later stop is a new outage.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      final states = {'a': 'offline'};
+      final api = apiFor(states, <String>[]);
+      addTearDown(api.close);
+      final alertedThisRun = <String>{};
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun);
+      expect(shown, ['Server a']);
+
+      states['a'] = 'running'; // recovered: the next poll clears the marker
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun);
+      expect(shown, ['Server a']);
+
+      states['a'] = 'offline'; // stopped again: must alert again
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun);
+      expect(shown, ['Server a', 'Server a'], reason: 'a second stop after recovery is a new outage');
+    });
   });
 
   group('postStatus', () {
