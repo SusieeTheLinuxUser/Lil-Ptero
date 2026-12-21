@@ -36,7 +36,17 @@ String normalizePanelUrl(String raw) {
     if (authority.contains('@')) {
       authority = authority.substring(authority.lastIndexOf('@') + 1);
     }
-    url = url.substring(0, authorityStart) + authority + url.substring(authorityEnd);
+    var path = url.substring(authorityEnd);
+    // A link copied from one of the panel's own pages — the API key page
+    // (/account/api) the setup text sends people to, /server/<id>,
+    // /auth/login, /admin — is the panel root plus a page path, and the
+    // client API lives at the root: kept, every request would miss it. Only
+    // a leading panel page is dropped, so a panel behind a sub-path proxy
+    // ('/ptero') keeps its path.
+    if (path.startsWith(RegExp(r'[/\\](account|server|auth|admin|api)([/\\]|$)', caseSensitive: false))) {
+      path = '';
+    }
+    url = url.substring(0, authorityStart) + authority + path;
   }
   url = url.replaceFirst(RegExp(r'/+$'), '');
   return url;
