@@ -43,23 +43,31 @@ class Credentials {
     await _storage.delete(key: _apiKeyKey);
   }
 
-  /// Removes only the saved login, trying each key independently. Unlike
-  /// [reset] (deleteAll) this never touches unrelated preferences (accent,
-  /// update and watcher opt-ins), so a disconnect fallback must use it: one
-  /// failed delete must not wipe them all. Throws unless BOTH keys were
-  /// removed — a surviving key would leave a half-written login that startup
-  /// treats as unreadable and wipes with a misleading restore notice.
+  /// Removes the saved login all-or-nothing. Unlike [reset] (deleteAll) this
+  /// never touches unrelated preferences (accent, update and watcher
+  /// opt-ins). It succeeds only when BOTH keys are gone, so a successful
+  /// logout leaves a state [load] reads as cleanly logged out. On any failure it
+  /// throws and restores whatever it already deleted, so an aborted disconnect
+  /// leaves a complete (url, key) pair — never a half-written login that [load]
+  /// would reject and startup would wipe (deleteAll) with a restore notice.
   static Future<void> clearLogin() async {
-    Object? error;
-    var removed = 0;
-    for (final key in [_panelUrlKey, _apiKeyKey]) {
-      try {
-        await _storage.delete(key: key);
-        removed++;
-      } catch (e) {
-        error ??= e;
+    // Snapshot the URL first: if the key delete fails after the URL delete
+    // succeeded, the URL is written back to keep the pair complete.
+    final url = await _storage.read(key: _panelUrlKey);
+    // If this delete fails, the api_key is left untouched: login stays complete.
+    await _storage.delete(key: _panelUrlKey);
+    try {
+      await _storage.delete(key: _apiKeyKey);
+    } catch (e) {
+      if (url != null) {
+        try {
+          await _storage.write(key: _panelUrlKey, value: url);
+        } catch (_) {
+          // Best effort: a double failure leaves the half state, which load()
+          // still rejects deliberately.
+        }
       }
+      rethrow;
     }
-    if (removed < 2) throw error ?? StateError('Could not remove the saved login');
   }
 }

@@ -120,28 +120,56 @@ void main() {
     expect(store, {'accent_preset': 'purple', 'update_check_enabled': 'false'});
   });
 
-  test('clearLogin throws unless both login keys were removed', () async {
-    var failDeletes = 0;
+  test('clearLogin is all-or-nothing: partial deletion is undone and a restart reads the login intact', () async {
+    final store = <String, String>{
+      'panel_url': 'https://panel.example.com',
+      'api_key': 'test-only',
+      'accent_preset': 'purple',
+    };
+    var failUrlDeletes = false;
+    var failKeyDeletes = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
       final args = call.arguments as Map;
       final key = args['key'] as String;
       if (call.method == 'delete') {
-        if (failDeletes > 0) {
-          failDeletes--;
+        if ((key == 'panel_url' && failUrlDeletes) || (key == 'api_key' && failKeyDeletes)) {
           throw PlatformException(code: 'delete_failed');
         }
-        calls.add('removed:$key');
+        store.remove(key);
       }
+      if (call.method == 'write') store[key] = args['value'] as String;
+      if (call.method == 'deleteAll') store.clear();
+      if (call.method == 'read') return store[key];
       return null;
     });
-    failDeletes = 1; // one key survives: a half-written login must abort the disconnect
-    await expectLater(Credentials.clearLogin(), throwsA(isA<PlatformException>()));
-    expect(calls.where((m) => m.startsWith('removed:')), hasLength(1));
 
-    failDeletes = 0; // both deletes succeed
+    // The review scenario: panel_url deletion keeps failing while the api_key
+    // deletion would succeed. The key must NOT be deleted: that leftover
+    // (url, no key) is a half-written login that load() rejects and startup
+    // wipes with deleteAll, taking unrelated preferences with it.
+    failUrlDeletes = true;
+    await expectLater(Credentials.clearLogin(), throwsA(isA<PlatformException>()));
+    expect(store['api_key'], 'test-only', reason: 'all-or-nothing: the key survives a failed url delete');
+    expect(store['panel_url'], 'https://panel.example.com');
+    expect(calls, isNot(contains('deleteAll')));
+    // Restart regression: the login still reads as a complete pair.
+    expect(await Credentials.load(), isNotNull);
+
+    // Mirror image: url deleted, key deletion fails -> the url is written back.
+    failUrlDeletes = false;
+    failKeyDeletes = true;
+    await expectLater(Credentials.clearLogin(), throwsA(isA<PlatformException>()));
+    expect(store['panel_url'], 'https://panel.example.com', reason: 'the deleted url is restored');
+    expect(store['api_key'], 'test-only');
+    expect(await Credentials.load(), isNotNull);
+
+    // Both deletes succeed: a clean logged-out state, no deleteAll, prefs intact.
+    failKeyDeletes = false;
     await Credentials.clearLogin();
-    expect(calls.where((m) => m.startsWith('removed:')), hasLength(3));
+    expect(await Credentials.load(), isNull, reason: 'cleanly logged out, startup needs no reset');
+    expect(calls, isNot(contains('deleteAll')));
+    expect(store['accent_preset'], 'purple');
   });
 
   testWidgets('a half-written saved login shows setup with the notice and wipes storage', (
