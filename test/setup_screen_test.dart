@@ -206,4 +206,25 @@ void main() {
     expect(find.text('Survival'), findsOneWidget);
     expect(find.text('Connect'), findsNothing);
   });
+
+  testWidgets('a backslash before @ in the panel URL never redirects the API key to another host', (tester) async {
+    // Dart's Uri (like a browser) reads '\' as a path separator, so the host
+    // here is panel.example.com; the '\@evil.example' part is the path.
+    final client = listingClient();
+    addTearDown(client.close);
+    await pumpSetup(tester, client: client);
+    await fillForm(tester, url: r'https://panel.example.com\@evil.example', key: 'ptlc_TESTKEY0000');
+
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+
+    expect(requests, isNotEmpty);
+    for (final r in requests) {
+      expect(Uri.parse(r).host, 'panel.example.com',
+          reason: 'the bearer key must go to the real host only');
+    }
+    expect(Uri.parse(store['panel_url']!).host, 'panel.example.com',
+        reason: 'the saved panel URL must keep the real host too');
+    expect(find.text('Servers'), findsOneWidget);
+  });
 }

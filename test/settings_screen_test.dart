@@ -28,6 +28,9 @@ void main() {
   var notificationsGranted = true; // the answer to requestNotificationsPermission
   var failStorageWrites = false; // simulate a failing secure-storage write
   var failStorageDeletes = false; // simulate credential removal failing
+  var failNextDelete = false; // the next delete fails once, then deletes work again
+  var failApiKeyDeletes = false; // every api_key delete fails (the key is the secret)
+  var failPanelUrlDeletes = false; // every panel_url delete fails
   var failConfigure = false; // simulate the background service rejecting configure()
   Completer<void>? deleteGate; // when set, delete/deleteAll hang until it completes
 
@@ -40,6 +43,9 @@ void main() {
     notificationsGranted = true;
     failStorageWrites = false;
     failStorageDeletes = false;
+    failNextDelete = false;
+    failApiKeyDeletes = false;
+    failPanelUrlDeletes = false;
     failConfigure = false;
     deleteGate = null;
     ThemePrefs.accent.value = AccentPreset.green;
@@ -58,7 +64,13 @@ void main() {
           if (key != null && value != null) store[key] = value;
           return null;
         case 'delete':
-          if (failStorageDeletes) throw PlatformException(code: 'test_delete_failure');
+          if (failStorageDeletes ||
+              failNextDelete ||
+              (key == 'api_key' && failApiKeyDeletes) ||
+              (key == 'panel_url' && failPanelUrlDeletes)) {
+            failNextDelete = false;
+            throw PlatformException(code: 'test_delete_failure');
+          }
           if (deleteGate != null) await deleteGate!.future;
           store.remove(key);
           return null;
@@ -297,10 +309,81 @@ void main() {
     expect(find.text('Connect to Pterodactyl'), findsOneWidget);
   });
 
+  testWidgets('a transient delete failure aborts with the login and all preferences intact', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    store['accent_preset'] = 'purple';
+    store['update_check_enabled'] = 'false';
+    failNextDelete = true; // the first delete (panel_url) fails once
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // All-or-nothing: the aborted attempt left the login a complete pair, so a
+    // restart reads it intact — no reset() (deleteAll), no pref wipe, no notice.
+    expect(find.text('Connect to Pterodactyl'), findsNothing);
+    expect(find.text("Couldn't remove your saved login. Please try again."), findsOneWidget);
+    expect(store['panel_url'], 'https://panel.example.com');
+    expect(store['api_key'], 'ptlc_TESTKEY0000');
+    expect(store['accent_preset'], 'purple');
+    expect(store['update_check_enabled'], 'false');
+    expect(await Credentials.load(), isNotNull, reason: 'a restart reads the intact login — no reset, no notice');
+  });
+
+  testWidgets('a disconnect whose panel-url delete keeps failing never deletes the api key (CodeRabbit r4995457878)', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    store['accent_preset'] = 'purple';
+    failPanelUrlDeletes = true; // panel_url deletes keep failing, api_key deletes would succeed
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // Not logged out, and no half-written login is left behind: the key must
+    // survive a failed url delete, otherwise the next start hits load()'s
+    // StateError and reset() (deleteAll) wipes the accent/update/watcher prefs.
+    expect(find.text('Connect to Pterodactyl'), findsNothing);
+    expect(find.text("Couldn't remove your saved login. Please try again."), findsOneWidget);
+    expect(store['panel_url'], 'https://panel.example.com');
+    expect(store['api_key'], 'ptlc_TESTKEY0000', reason: 'all-or-nothing cleanup must not delete the key');
+    expect(store['accent_preset'], 'purple');
+    expect(await Credentials.load(), isNotNull, reason: 'restart reads the complete login, no wipe');
+  });
+
+  testWidgets('a disconnect whose api-key delete keeps failing restores the panel url and aborts', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    store['accent_preset'] = 'purple';
+    failApiKeyDeletes = true; // panel_url is deleted, then the key delete fails and the url is written back
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    // Not logged out, and the login is still a complete pair.
+    expect(find.text('Connect to Pterodactyl'), findsNothing);
+    expect(find.text("Couldn't remove your saved login. Please try again."), findsOneWidget);
+    expect(store['panel_url'], 'https://panel.example.com', reason: 'the deleted url is restored');
+    expect(store['api_key'], 'ptlc_TESTKEY0000');
+    expect(store['accent_preset'], 'purple', reason: 'an aborted disconnect must not wipe preferences either');
+    expect(await Credentials.load(), isNotNull);
+  });
+
   testWidgets('a disconnect that fails to remove the login keeps opt-ins allowed', (tester) async {
     store['panel_url'] = 'https://panel.example.com';
     store['api_key'] = 'ptlc_TESTKEY0000';
-    failStorageDeletes = true; // both Credentials.clear() and Credentials.reset() fail
+    failStorageDeletes = true; // every delete inside Credentials.clearLogin() fails
     await pumpSettings(tester);
 
     await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,

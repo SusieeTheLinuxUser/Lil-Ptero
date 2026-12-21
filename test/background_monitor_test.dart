@@ -72,6 +72,8 @@ void main() {
     late Map<String, String> stored;
     late List<String> shown; // notification titles passed to show()
     var failShow = false;
+    var failBaselineRead = false; // the baseline read throws (transient storage error)
+    var failBaselineWrite = false; // the baseline write throws
 
     String serversBody(List<String> ids) => jsonEncode({
           'data': [for (final id in ids) {'attributes': {'identifier': id, 'name': 'Server $id'}}],
@@ -99,17 +101,26 @@ void main() {
       stored = {'panel_url': credentials.panelUrl, 'api_key': credentials.apiKey};
       shown = [];
       failShow = false;
+      failBaselineRead = false;
+      failBaselineWrite = false;
       messenger.setMockMethodCallHandler(storage, (call) async {
         final args = call.arguments as Map?;
+        final key = args?['key'] as String?;
         switch (call.method) {
           case 'write':
-            stored[args?['key'] as String] = args?['value'] as String;
+            if (key == 'background_monitor_last_states' && failBaselineWrite) {
+              throw PlatformException(code: 'test_baseline_write_failure');
+            }
+            stored[key!] = args?['value'] as String;
             return null;
           case 'delete':
-            stored.remove(args?['key']);
+            stored.remove(key);
             return null;
           case 'read':
-            return stored[args?['key']];
+            if (key == 'background_monitor_last_states' && failBaselineRead) {
+              throw PlatformException(code: 'test_baseline_read_failure');
+            }
+            return key == null ? null : stored[key];
           default:
             return null;
         }
@@ -320,6 +331,71 @@ void main() {
 
       expect(shown, isEmpty);
       expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'offline'});
+    });
+
+    test('a failed baseline read still polls and repairs the stored value', () async {
+      // Before the fix the read threw before any server was polled, so every
+      // tick showed "Check failed" and no stop was ever alerted again.
+      stored['background_monitor_last_states'] = '{not json';
+      failBaselineRead = true;
+      final polled = <String>[];
+      final api = apiFor({'a': 'running'}, polled);
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(), api: api, confirmDelay: Duration.zero);
+
+      expect(polled, ['a'], reason: 'the poll must still reach the panel');
+      expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'running'},
+          reason: 'the baseline write repairs the unreadable value');
+    });
+
+    test('a failed baseline write does not re-alert the same stop on the next tick', () async {
+      // The stored baseline stays 'running' when the write fails, so the next
+      // tick sees a fresh stop again — the run's alerted set must suppress it.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      failBaselineWrite = true;
+      final alertedThisRun = <String>{};
+      final api = apiFor({'a': 'offline'}, <String>[]);
+      addTearDown(api.close);
+
+      await expectLater(
+        BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+            api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun),
+        throwsA(isA<PlatformException>()),
+        reason: 'the failed write is still reported as a failed check',
+      );
+      expect(shown, ['Server a']);
+
+      await expectLater(
+        BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+            api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(shown, ['Server a'], reason: 'the same stop must not alert again every tick');
+    });
+
+    test('a server that recovers and stops again alerts both times in one run', () async {
+      // The alerted set must track the outage, not the server: after an
+      // observed non-offline reading, a later stop is a new outage.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running'});
+      final states = {'a': 'offline'};
+      final api = apiFor(states, <String>[]);
+      addTearDown(api.close);
+      final alertedThisRun = <String>{};
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun);
+      expect(shown, ['Server a']);
+
+      states['a'] = 'running'; // recovered: the next poll clears the marker
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun);
+      expect(shown, ['Server a']);
+
+      states['a'] = 'offline'; // stopped again: must alert again
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero, alreadyAlerted: alertedThisRun);
+      expect(shown, ['Server a', 'Server a'], reason: 'a second stop after recovery is a new outage');
     });
   });
 

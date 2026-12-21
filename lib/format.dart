@@ -26,7 +26,11 @@ String normalizePanelUrl(String raw) {
   final schemeEnd = url.indexOf('://');
   if (schemeEnd >= 0) {
     final authorityStart = schemeEnd + 3;
-    final pathStart = url.indexOf('/', authorityStart);
+    // Dart's Uri (like a browser) reads '\' as a path separator in http(s)
+    // URLs, so a '\' ends the authority too. Missing it would read
+    // 'host\@evil' as authority+userinfo and replace the real host with
+    // 'evil' — and the API key would be sent there.
+    final pathStart = url.indexOf(RegExp(r'[/\\]'), authorityStart);
     final authorityEnd = pathStart < 0 ? url.length : pathStart;
     var authority = url.substring(authorityStart, authorityEnd);
     if (authority.contains('@')) {

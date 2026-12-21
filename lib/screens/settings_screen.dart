@@ -35,21 +35,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await NotificationPrefs.disableForDisconnect();
     } catch (_) {} // disconnecting must still happen even if this fails
     try {
-      await Credentials.clear();
+      // All-or-nothing and scoped to the two login keys: reset() (deleteAll)
+      // would wipe the accent, update and watcher preferences, and a partial
+      // removal would leave a half-written login that startup wipes with a
+      // misleading restore notice. On failure the login stays a complete pair.
+      await Credentials.clearLogin();
     } catch (_) {
-      try {
-        await Credentials.reset();
-      } catch (_) {
-        // Both removal attempts failed: the user is still logged in, so
-        // unlatch the shutdown — opt-ins must be accepted again.
-        NotificationPrefs.newSession();
-        if (!mounted) return;
-        setState(() => _disconnecting = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Couldn't remove your saved login. Please try again.")),
-        );
-        return;
-      }
+      // The removal failed and the saved login is still intact: unlatch the
+      // shutdown — opt-ins must be accepted again.
+      NotificationPrefs.newSession();
+      if (!mounted) return;
+      setState(() => _disconnecting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Couldn't remove your saved login. Please try again.")),
+      );
+      return;
     }
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
