@@ -603,8 +603,13 @@ void main() {
     expect(controller().position.pixels, 0);
 
     // Back at the bottom, trimming to 500 lines resumes.
-    controller().jumpTo(controller().position.maxScrollExtent);
-    await tester.pump();
+    // A lazy list only estimates its end until the last rows are laid out, so
+    // jump again until the position really sits at the bottom.
+    for (var i = 0; i < 5 && controller().position.extentAfter > 0; i++) {
+      controller().jumpTo(controller().position.maxScrollExtent);
+      await tester.pump();
+    }
+    expect(controller().position.extentAfter, 0);
     socket.emit(const ConsoleOutput('line 510'));
     await tester.pumpAndSettle();
     controller().jumpTo(0);
