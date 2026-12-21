@@ -556,6 +556,65 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('a full console does not drop the lines a scrolled-up reader is looking at', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    for (var i = 0; i < 500; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.pump();
+    await tester.pump(); // the post-frame scroll lands
+
+    ScrollController controller() => tester.widget<ListView>(find.byType(ListView)).controller!;
+
+    // Scroll to the oldest line to read it; a chatty server keeps printing.
+    controller().jumpTo(0);
+    await tester.pump();
+    expect(find.text('line 0'), findsOneWidget);
+    for (var i = 500; i < 510; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('line 0'), findsOneWidget, reason: 'the line being read must not be trimmed away');
+    expect(controller().position.pixels, 0);
+
+    // Back at the bottom, trimming to 500 lines resumes.
+    controller().jumpTo(controller().position.maxScrollExtent);
+    await tester.pump();
+    socket.emit(const ConsoleOutput('line 510'));
+    await tester.pumpAndSettle();
+    controller().jumpTo(0);
+    await tester.pump();
+    expect(find.text('line 0'), findsNothing);
+    expect(find.text('line 10'), findsNothing);
+    expect(find.text('line 11'), findsOneWidget, reason: 'the newest 500 lines (11-510) are kept');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a token refresh keeps the console and the command field as they are', (tester) async {
     final api = PterodactylApiClient(
       const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),

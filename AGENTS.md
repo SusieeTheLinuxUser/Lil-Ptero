@@ -166,6 +166,12 @@ Each of these looks redundant or odd and isn't. All came out of real bugs (see `
 - **Console token refresh is not a reconnect** ([lib/screens/console_tab.dart](lib/screens/console_tab.dart)): `TokenExpiring` no longer swaps the console for a spinner or disables the command field — the socket refuses sends until re-auth (`sendCommand` returns false, the field keeps the text), and a failed refresh still ends in `SocketClosed`.
 - **Console teardown futures are handled** (`unawaited(...catchError(...))` on the subscription cancel and socket dispose in `dispose()`/`_reconnect`): a rejected teardown must not escape as an unhandled async error.
 
+### Fresh-eyes hunt notes (2026-12-21)
+
+- **The console trims old lines only while the user follows the bottom** ([lib/screens/console_tab.dart](lib/screens/console_tab.dart) `ConsoleOutput` case): every line removed from the top of a builder `ListView` shifts the visible text up one line, so with the 500-line cap a scrolled-up reader on a chatty server watched their text crawl away. Scrolled up, the buffer may grow to 2000; back at the bottom it trims to 500 again.
+- **`normalizePanelUrl` drops a leading panel page path** (`/account…`, `/server…`, `/auth…`, `/admin…`, `/api…`): people copy the address bar from the API key page (`/account/api`), and kept, every request went to `/account/api/api/client`. Any other path (a sub-path proxy like `/ptero`) is still kept.
+- **A 3xx answer gets its own message** in `api_client.dart` `_send`: redirects stay unfollowed (bearer key), but "Request failed (302)" told the user nothing; the message now says the address redirects and to enter the one the panel opens at.
+
 ### Login, monitoring and console regressions (2026-12-12)
 
 - Setup ignores repeat taps and scrolls on short screens. A failed API key write tries to clear just the login so startup won't reset unrelated preferences. Settings blocks Back and repeat Disconnect taps while removing the login.

@@ -119,6 +119,18 @@ void main() {
     });
   }
 
+  for (final status in [301, 302, 307, 308]) {
+    test('HTTP $status says the panel address redirects instead of a bare status code', () async {
+      await expectLater(
+        clientFor(http.Response('', status, headers: {'location': 'https://www.panel.example.com/api/client'}))
+            .listServers(),
+        throwsA(isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', status)
+            .having((e) => e.message, 'message', contains('redirects somewhere else'))),
+      );
+    });
+  }
+
   test('HTTP 429 explains that the panel is rate limiting requests', () async {
     await expectLater(
       clientFor(http.Response('', 429)).listServers(),

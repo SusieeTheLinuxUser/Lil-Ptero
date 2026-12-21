@@ -81,6 +81,22 @@ void main() {
     test('keeps the path while dropping query and fragment', () {
       expect(normalizePanelUrl('https://panel.example.com/ptero?x=1#y'), 'https://panel.example.com/ptero');
     });
+    test('drops a panel page path copied from the browser', () {
+      // The setup text sends people to their account settings, where the
+      // browser shows /account/api; kept, every request would go to
+      // /account/api/api/client and miss the client API at the root.
+      expect(normalizePanelUrl('https://panel.example.com/account/api'), 'https://panel.example.com');
+      expect(normalizePanelUrl('panel.example.com/server/1a2b3c4d/files'), 'https://panel.example.com');
+      expect(normalizePanelUrl('https://panel.example.com:8443/auth/login?redirect=x'), 'https://panel.example.com:8443');
+      expect(normalizePanelUrl('https://panel.example.com/admin'), 'https://panel.example.com');
+      expect(normalizePanelUrl('https://panel.example.com/api/client/'), 'https://panel.example.com');
+      expect(normalizePanelUrl('https://panel.example.com/Account'), 'https://panel.example.com');
+      // Only a leading panel page: a sub-path proxy keeps its path, and a path
+      // that merely starts with the same letters is not a panel page.
+      expect(normalizePanelUrl('https://example.com/ptero/account'), 'https://example.com/ptero/account');
+      expect(normalizePanelUrl('https://example.com/servers'), 'https://example.com/servers');
+      expect(normalizePanelUrl('https://example.com/apis'), 'https://example.com/apis');
+    });
     test('drops userinfo from the authority', () {
       expect(normalizePanelUrl('https://alice:s3cret@panel.example.com'), 'https://panel.example.com');
       expect(normalizePanelUrl('https://u:p@ss@panel.example.com:8443/p/'), 'https://panel.example.com:8443/p');

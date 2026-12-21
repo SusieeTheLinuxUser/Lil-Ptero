@@ -84,6 +84,16 @@ class PterodactylApiClient {
     if (response.statusCode == 429) {
       throw ApiException('Panel is rate limiting requests. Please wait and try again.', statusCode: 429);
     }
+    if (response.statusCode >= 300 && response.statusCode < 400) {
+      // Redirects are never followed (see _request), so a bare "Request
+      // failed (302)" would leave the user guessing. The usual causes are an
+      // address that forwards elsewhere (example.com -> www.example.com) or a
+      // login gate in front of the panel.
+      throw ApiException(
+        'The panel address redirects somewhere else. Enter the exact address your panel opens at in a browser.',
+        statusCode: response.statusCode,
+      );
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException('Request failed (${response.statusCode})', statusCode: response.statusCode);
     }

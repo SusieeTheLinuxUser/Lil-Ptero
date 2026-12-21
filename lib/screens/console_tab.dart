@@ -154,7 +154,12 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
             _awaitingReplay = false;
           }
           _lines.add(stripAnsiCodes(line));
-          if (_lines.length > 500) _lines.removeAt(0);
+          // Trim the oldest lines only while following the bottom: each line
+          // removed above someone reading older output moves their text up
+          // one line, so on a chatty server it would crawl out of view.
+          // ponytail: past 2000 lines a reader gets the shift again.
+          final cap = atBottom ? 500 : 2000;
+          if (_lines.length > cap) _lines.removeRange(0, _lines.length - cap);
         });
         if (atBottom) _scrollToBottom();
       case SocketClosed():
