@@ -71,6 +71,7 @@ void main() {
     const credentials = Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only');
     late Map<String, String> stored;
     late List<String> shown; // notification titles passed to show()
+    late List<int> shownIds; // notification ids passed to show()
     var failShow = false;
     var failBaselineRead = false; // the baseline read throws (transient storage error)
     var failBaselineWrite = false; // the baseline write throws
@@ -100,6 +101,7 @@ void main() {
       AndroidFlutterLocalNotificationsPlugin.registerWith();
       stored = {'panel_url': credentials.panelUrl, 'api_key': credentials.apiKey};
       shown = [];
+      shownIds = [];
       failShow = false;
       failBaselineRead = false;
       failBaselineWrite = false;
@@ -129,6 +131,7 @@ void main() {
         if (call.method == 'show') {
           if (failShow) throw PlatformException(code: 'test_show_failure');
           shown.add((call.arguments as Map)['title'] as String);
+          shownIds.add((call.arguments as Map)['id'] as int);
         }
         return null;
       });
@@ -203,6 +206,38 @@ void main() {
       expect(written['b'], 'offline');
     });
 
+    test('a server already offline in the baseline does not alert again, while a fresh stop in the same poll does',
+        () async {
+      // 'a' went offline before this tick and already alerted then; 'b' just
+      // stopped. Only the fresh transition may notify.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'offline', 'b': 'running'});
+      final api = apiFor({'a': 'offline', 'b': 'offline'}, <String>[]);
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
+
+      expect(shown, ['Server b'], reason: 'a is already offline in the baseline: alerting again would double the same stop');
+      expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'offline', 'b': 'offline'});
+    });
+
+    test('a server that disappeared from the panel list never alerts and is dropped from the rewritten baseline',
+        () async {
+      // 'gone' was removed from the panel (or lost access) since the last tick.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running', 'gone': 'running'});
+      final polled = <String>[];
+      final api = apiFor({'a': 'running'}, polled);
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
+
+      expect(polled, ['a'], reason: 'only servers still on the panel are polled');
+      expect(shown, isEmpty, reason: 'a deleted server must not produce an alert');
+      expect(jsonDecode(stored['background_monitor_last_states']!), {'a': 'running'},
+          reason: 'the baseline rewrite drops the removed server instead of carrying it forever');
+    });
+
     test('a restart (offline, then starting on the re-check) does not alert, and a later real stop does',
         () async {
       // A restart passes through offline on its way back up; the second
@@ -246,6 +281,24 @@ void main() {
           api: api, confirmDelay: Duration.zero);
 
       expect(shown, containsAll(['Server a', 'Server b']));
+    });
+
+    test('each alerted server gets its own notification id, so alerts do not overwrite each other', () async {
+      // A shared id would make the second stop's notification replace the
+      // first one: the user would only ever see one stopped server.
+      stored['background_monitor_last_states'] = jsonEncode({'a': 'running', 'b': 'running'});
+      final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+        if (request.url.path == '/api/client') return http.Response(serversBody(['a', 'b']), 200);
+        return http.Response(resourcesBody('offline'), 200);
+      }));
+      addTearDown(api.close);
+
+      await BackgroundMonitor.pollOnce(FlutterLocalNotificationsPlugin(),
+          api: api, confirmDelay: Duration.zero);
+
+      expect(shown, containsAll(['Server a', 'Server b']));
+      expect(shownIds, hasLength(2));
+      expect(shownIds.toSet(), hasLength(2), reason: 'each server must post under its own id');
     });
 
     test('a server still offline on the re-check alerts', () async {

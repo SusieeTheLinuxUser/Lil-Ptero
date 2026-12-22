@@ -137,6 +137,17 @@ void main() {
     expect(store.containsKey(lastCheckKey), isTrue);
   });
 
+  test('a disabled update check performs no request and stamps nothing', () async {
+    // Opted out (or an unreadable saved value that defaulted to off): the
+    // app must not phone home at all.
+    UpdatePrefs.enabled.value = false;
+    await UpdatePrefs.maybeCheckAndNotify(
+      fdroidClient: fdroidClient((_) async => http.Response('{}', 200)),
+    );
+    expect(requests, isEmpty, reason: 'an opted-out check must not phone home at all');
+    expect(store.containsKey(lastCheckKey), isFalse);
+  });
+
   test('a check from the last 24h asks nothing at all', () async {
     store[lastCheckKey] = DateTime.now().millisecondsSinceEpoch.toString();
     await UpdatePrefs.maybeCheckAndNotify(

@@ -670,6 +670,57 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('swiping away and back to the console tab retries a failed connection', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    var sockets = 0;
+    late TabController controller;
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          controller = DefaultTabController.of(context);
+          return Scaffold(
+            body: TabBarView(
+              children: [
+                const Center(child: Text('overview page')),
+                ConsoleTab(
+                  credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+                  apiClient: api,
+                  server: const PteroServer(identifier: 'abc', name: 'Test'),
+                  tabController: controller,
+                  socketFactory: (api, identifier) {
+                    sockets++;
+                    return _FailingSocket(api, identifier);
+                  },
+                ),
+              ],
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(sockets, 1);
+    expect(find.text('Could not connect to console'), findsOneWidget);
+
+    controller.animateTo(0);
+    await tester.pump(const Duration(milliseconds: 500));
+    controller.animateTo(1);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+
+    expect(sockets, 2, reason: 'returning to the console tab must retry the failed connection');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a failing socket dispose during teardown stays a handled error', (tester) async {
     final api = PterodactylApiClient(
       const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),

@@ -10,6 +10,20 @@ import 'package:pterodactyl_mobile/api_client.dart';
 import 'package:pterodactyl_mobile/credentials.dart';
 import 'package:pterodactyl_mobile/screens/setup_screen.dart';
 
+/// A mock HTTP client that records [close] calls, so tests can tell whether
+/// the screen closed the API client it was given.
+class _CloseTrackingClient extends MockClient {
+  _CloseTrackingClient(super.handler);
+
+  var closeCount = 0;
+
+  @override
+  void close() {
+    closeCount++;
+    super.close();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -17,10 +31,12 @@ void main() {
 
   late Map<String, String> store; // the "secure storage" contents
   late List<String> requests; // every URL the mock client was asked for
+  var failWrites = false; // simulate a failing secure-storage write
 
   setUp(() {
     store = {};
     requests = [];
+    failWrites = false;
     messenger.setMockMethodCallHandler(storage, (call) async {
       final args = (call.arguments as Map?)?.cast<String, dynamic>();
       final key = args?['key'] as String?;
@@ -28,6 +44,7 @@ void main() {
         case 'read':
           return key == null ? null : store[key];
         case 'write':
+          if (failWrites) throw PlatformException(code: 'test_write_failure');
           final value = args?['value'] as String?;
           if (key != null && value != null) store[key] = value;
           return null;
@@ -162,6 +179,24 @@ void main() {
     expect(store, isEmpty);
   });
 
+  testWidgets('a failed login save shows a storage error and stays on setup', (tester) async {
+    // The key verified fine against the panel, but the phone refused to store
+    // it: the user must see that, not a silent failure or a dead spinner.
+    failWrites = true;
+    final client = listingClient();
+    addTearDown(client.close);
+    await pumpSetup(tester, client: client);
+    await fillForm(tester, url: 'panel.example.com', key: 'ptlc_TESTKEY0000');
+
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+
+    expect(find.text("Couldn't save your login on this phone. Please try again."), findsOneWidget);
+    expect(find.text('Connect'), findsOneWidget, reason: 'still on setup: nothing was saved');
+    expect(store, isEmpty);
+    expect(requests, hasLength(1), reason: 'the panel was asked once to verify the key');
+  });
+
   testWidgets('two Connect taps before the next frame verify the login only once', (tester) async {
     final response = Completer<http.Response>();
     final client = api((request) {
@@ -205,6 +240,39 @@ void main() {
     expect(find.text('Servers'), findsOneWidget); // the server list app bar
     expect(find.text('Survival'), findsOneWidget);
     expect(find.text('Connect'), findsNothing);
+  });
+
+  testWidgets('a successful connect hands the injected client to the server list instead of closing it',
+      (tester) async {
+    // ServerListScreen keeps polling through this client after the hand-off:
+    // closing it here would break the screen Setup navigates to.
+    var requests = 0;
+    final httpClient = _CloseTrackingClient((_) async {
+      requests++;
+      return http.Response(
+        jsonEncode({
+          'data': [
+            {'attributes': {'identifier': 'abc', 'name': 'Survival'}},
+          ],
+        }),
+        200,
+      );
+    });
+    final client = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: httpClient,
+    );
+    addTearDown(client.close); // keep the closeCount assertion below honest
+    await pumpSetup(tester, client: client);
+    await fillForm(tester, url: 'panel.example.com', key: 'ptlc_TESTKEY0000');
+
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Servers'), findsOneWidget);
+    expect(find.text('Survival'), findsOneWidget, reason: 'the list loaded through the same client');
+    expect(requests, 2, reason: 'one verify call on setup, one list call on the server list');
+    expect(httpClient.closeCount, 0, reason: 'an injected client belongs to the hand-off, not to Setup');
   });
 
   testWidgets('a backslash before @ in the panel URL never redirects the API key to another host', (tester) async {
