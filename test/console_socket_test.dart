@@ -356,8 +356,10 @@ void main() {
     badAccept.listen((socket) {
       peers.add(socket);
       var answered = false;
+      final request = StringBuffer(); // accumulate: TCP may split the header terminator
       socket.listen((data) {
-        if (!answered && String.fromCharCodes(data).contains('\r\n\r\n')) {
+        request.write(String.fromCharCodes(data));
+        if (!answered && request.toString().contains('\r\n\r\n')) {
           answered = true;
           socket.write('HTTP/1.1 101 Switching Protocols\r\n'
               'Upgrade: websocket\r\n'
