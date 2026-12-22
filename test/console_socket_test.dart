@@ -314,6 +314,77 @@ void main() {
     });
   });
 
+  test('token expiring before the first auth success does not start a token refresh', () async {
+    await console.connect();
+    final peer = await peerFuture;
+    final frames = StreamIterator(peer);
+    addTearDown(frames.cancel);
+    expect(await frames.moveNext(), isTrue); // the initial auth frame
+    expect(jsonDecode(frames.current as String)['event'], 'auth');
+
+    // Wings can send this early; without a completed auth there is nothing to
+    // refresh yet, so no websocket-details lookup may start.
+    peer.add('{"event":"token expiring"}');
+    final expiring = console.events.firstWhere((event) => event is TokenExpiring);
+    await expiring;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(requests, 1, reason: 'no token lookup may start before the first auth succeeds');
+    expect(console.state, ConsoleConnectionState.authenticating);
+
+    final authenticated = console.events.firstWhere((event) => event is AuthSuccess);
+    peer.add('{"event":"auth success"}');
+    await authenticated;
+    expect(console.state, ConsoleConnectionState.authenticated);
+    expect(await frames.moveNext(), isTrue); // send logs
+    expect(jsonDecode(frames.current as String)['event'], 'send logs');
+    final extra = await frames.moveNext().timeout(const Duration(milliseconds: 200), onTimeout: () => false);
+    expect(extra, isFalse, reason: 'the premature expiry must not have sent a second auth frame');
+  });
+
+  test('a handshake with a wrong Sec-WebSocket-Accept header is rejected', () async {
+    // A raw server socket, so the test controls the exact handshake bytes: a
+    // 101 with valid Upgrade/Connection headers but a bogus accept key (the
+    // RFC 6455 sample value, which never matches the client's random nonce).
+    final badAccept = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final peers = <Socket>[];
+    addTearDown(() async {
+      for (final peer in peers) {
+        peer.destroy();
+      }
+      await badAccept.close();
+    });
+    badAccept.listen((socket) {
+      peers.add(socket);
+      var answered = false;
+      socket.listen((data) {
+        if (!answered && String.fromCharCodes(data).contains('\r\n\r\n')) {
+          answered = true;
+          socket.write('HTTP/1.1 101 Switching Protocols\r\n'
+              'Upgrade: websocket\r\n'
+              'Connection: Upgrade\r\n'
+              'Sec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+              '\r\n');
+        }
+      });
+    });
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response(
+            jsonEncode({
+              'data': {'token': 'test-token', 'socket': 'ws://127.0.0.1:${badAccept.port}'},
+            }),
+            200,
+          )),
+    );
+    addTearDown(api.close);
+    final socket = ConsoleSocket(api, 'abc');
+    addTearDown(socket.dispose);
+
+    await expectLater(socket.connect(), throwsA(isA<WebSocketException>()));
+    expect(socket.state, ConsoleConnectionState.connecting,
+        reason: 'a failed first connect throws instead of reporting a drop');
+  });
+
   test('reconnect waits double from 1 s and stop growing at 30 s', () {
     expect([for (var i = 0; i < 8; i++) reconnectDelay(i).inSeconds], [1, 2, 4, 8, 16, 30, 30, 30]);
   });

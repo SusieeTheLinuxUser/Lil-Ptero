@@ -27,12 +27,12 @@ class _CloseTrackingClient extends MockClient {
 void main() {
   const credentials = Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only');
 
-  String resourcesBody({String state = 'running'}) => jsonEncode({
+  String resourcesBody({String state = 'running', double cpu = 42.0}) => jsonEncode({
         'attributes': {
           'current_state': state,
           'resources': {
             'memory_bytes': 536870912, // 512 MB
-            'cpu_absolute': 42.0,
+            'cpu_absolute': cpu,
             'disk_bytes': 2147483648, // 2 GB
             'network_rx_bytes': 0,
             'network_tx_bytes': 0,
@@ -331,5 +331,64 @@ void main() {
     addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
     await tester.pump(const Duration(seconds: 4)); // one more tick
     expect(requests, greaterThan(foregroundRequests), reason: 'polling resumes with the app');
+  });
+
+  testWidgets('each power button sends its own signal to this server\'s power endpoint', (tester) async {
+    // The buttons are wired by hand: a swapped label or a wrong signal string
+    // here would shut down the wrong server or send the wrong action.
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    final power = <(String, String)>[]; // (path, signal) of every POST
+    await pumpOverview(tester, server: server, onRequest: (request) async {
+      if (request.method == 'POST') {
+        power.add((request.url.path, (jsonDecode(request.body) as Map)['signal'] as String));
+        return http.Response('', 204);
+      }
+      return http.Response(resourcesBody(), 200);
+    });
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Start')); // no confirmation for start
+    await tester.pumpAndSettle();
+    for (final entry in [(OutlinedButton, 'Restart'), (OutlinedButton, 'Stop'), (TextButton, 'Kill')]) {
+      await tester.tap(find.widgetWithText(entry.$1, entry.$2));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(entry.$2)));
+      await tester.pumpAndSettle();
+    }
+
+    expect(power, [
+      ('/api/client/servers/abc/power', 'start'),
+      ('/api/client/servers/abc/power', 'restart'),
+      ('/api/client/servers/abc/power', 'stop'),
+      ('/api/client/servers/abc/power', 'kill'),
+    ]);
+  });
+
+  testWidgets('a slow poll in flight skips the next tick instead of letting a stale answer win',
+      (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    var resourceRequests = 0;
+    final slowGate = Completer<http.Response>();
+    await pumpOverview(tester, server: server, onRequest: (request) async {
+      if (request.url.path.endsWith('/resources')) {
+        resourceRequests++;
+        if (resourceRequests == 2) return slowGate.future; // poll 2 stays in flight
+      }
+      return http.Response(resourcesBody(), 200);
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('42.0%'), findsOneWidget);
+    expect(resourceRequests, 1);
+
+    await tester.pump(const Duration(seconds: 4)); // tick starts poll 2, which stays in flight
+    expect(resourceRequests, 2);
+    await tester.pump(const Duration(seconds: 4)); // the next tick must be skipped while poll 2 runs
+    expect(resourceRequests, 2,
+        reason: 'an overlapping poll would let the slower answer overwrite the newer gauges');
+
+    slowGate.complete(http.Response(resourcesBody(cpu: 90.0), 200));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('90.0%'), findsOneWidget);
   });
 }
