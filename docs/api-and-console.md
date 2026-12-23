@@ -36,7 +36,7 @@ The setup check and the saved URL both rely on it.
 - Send a command with `{"event":"send command","args":[cmd]}`.
 - After the first login on a connection, ask for the recent log with `send logs`. Wings only sends it when asked.
 - On `token expiring`, get a new token over REST and log in again on the **same** socket. `token expired` means the server is about to close it.
-- The handshake is written by hand with `dart:io` so redirects can be turned off. It must send `Origin` as the panel's plain origin (scheme and host, no path): Wings compares it as an exact string.
+- The handshake is written by hand with `dart:io` so redirects can be turned off. It must send `Origin` as the panel's plain origin (scheme, host and any non-default port, no path): Wings compares it as an exact string.
 - `pingInterval` is set so a half-dead connection closes and the reconnect starts.
 
 ## Reconnecting
