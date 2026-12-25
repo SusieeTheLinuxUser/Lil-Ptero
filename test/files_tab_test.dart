@@ -487,6 +487,47 @@ void main() {
     expect(jsonDecode(changes(requests).last.body), {'root': '/', 'files': ['world']});
   });
 
+  for (final (action, dialog) in [
+    ('Delete', find.text('Delete the folder world and everything in it?')),
+    ('Rename', find.widgetWithText(TextFormField, 'world')),
+  ]) {
+    testWidgets('$action goes to the entry whose menu was opened, even when the list moves under it', (tester) async {
+      final reload = Completer<http.Response>();
+      var listings = 0;
+      await pumpServer(tester, onRequest: (request) async {
+        if (request.url.path.endsWith('/files/list') && ++listings == 2) return reload.future;
+        return panel(request);
+      });
+      await openFilesTab(tester);
+
+      // A new folder reloads the list. The old one stays usable meanwhile.
+      await tester.tap(find.byTooltip('New folder'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'Backups');
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+      expect(listings, 2);
+      await tester.tap(find.byTooltip('Actions for world'));
+      await tester.pumpAndSettle();
+
+      // The answer puts another folder in the row the menu was opened on.
+      reload.complete(http.Response(
+        listing([
+          entry('Backups', isFile: false),
+          entry('Plugins', isFile: false),
+          entry('world', isFile: false),
+        ]),
+        200,
+      ));
+      await tester.pumpAndSettle();
+      expect(inFiles(find.text('Backups')), findsOneWidget);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+
+      expect(dialog, findsOneWidget);
+    });
+  }
+
   testWidgets('a double tap on Delete sends one delete and leaves the screen alone', (tester) async {
     final gate = Completer<http.Response>();
     onChange = (request) async => gate.future;

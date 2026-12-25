@@ -395,13 +395,16 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
       ),
       onTap: () => _ifReachable(
           entry, () => entry.isFile ? _openFile(entry) : _open(joinPath(_path, entry.name))),
-      trailing: PopupMenuButton<_EntryAction>(
+      trailing: PopupMenuButton<(FileEntry, _EntryAction)>(
         tooltip: 'Actions for ${entry.name}',
-        onSelected: (action) => _entryAction(entry, action),
+        // The entry travels in the value, fixed when the menu opens. The list can
+        // reload under an open menu, and this callback then belongs to whatever
+        // entry sits in the row by then.
+        onSelected: (picked) => _entryAction(picked.$1, picked.$2),
         itemBuilder: (context) => [
-          const PopupMenuItem(value: _EntryAction.rename, child: Text('Rename')),
+          PopupMenuItem(value: (entry, _EntryAction.rename), child: const Text('Rename')),
           PopupMenuItem(
-            value: _EntryAction.delete,
+            value: (entry, _EntryAction.delete),
             child: Text('Delete', style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ),
         ],
