@@ -363,6 +363,30 @@ void main() {
     expect(find.text('Saved'), findsOneWidget);
   });
 
+  testWidgets('text typed while a save is on its way is kept, and still counts as unsaved', (tester) async {
+    final panel = _Panel()..reads.addAll(['motd=A\n', 'motd=A\n']);
+    final pendingWrite = Completer<http.Response>();
+    panel.onWrite = (_) => pendingWrite.future;
+    final requests = await pumpEditor(tester, panel);
+
+    await type(tester, 'motd=B\n');
+    await tester.pump();
+    await tester.tap(saveButton);
+    await tester.pump();
+    await tester.pump();
+    expect(writes(requests), hasLength(1)); // out, answer not in yet
+
+    await type(tester, 'motd=B\npvp=true\n');
+    await tester.pump();
+    pendingWrite.complete(http.Response('', 204));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'motd=B\npvp=true\n');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard changes?'), findsOneWidget);
+  });
+
   testWidgets('leaving with unsaved changes asks first', (tester) async {
     final panel = _Panel()..reads.add('motd=A\n');
     final requests = await pumpEditor(tester, panel);

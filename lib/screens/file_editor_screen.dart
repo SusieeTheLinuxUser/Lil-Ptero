@@ -120,7 +120,8 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
       _error = null;
     });
     try {
-      final bytes = encodeTextFile(file, _controller.text);
+      final edited = _controller.text;
+      final bytes = encodeTextFile(file, edited);
       if (bytes.length > maxEditFileBytes) {
         // The editor never writes a file it would not open.
         throw ApiException('The file is now larger than 1 MB, so it can\'t be saved from here.');
@@ -144,9 +145,10 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
       final saved = decodeTextFile(bytes).file;
       if (saved == null) return;
       // What is on the server now is the reference for the next save, and
-      // the editor shows the text exactly as it was written.
+      // the editor shows the text exactly as it was written, unless the user
+      // kept typing while the save was on its way: that stays, still unsaved.
       setState(() => _file = saved);
-      if (_controller.text != saved.text) {
+      if (_controller.text == edited && edited != saved.text) {
         _controller.value = TextEditingValue(
           text: saved.text,
           selection: TextSelection.collapsed(offset: saved.text.length),
