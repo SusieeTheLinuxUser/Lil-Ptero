@@ -387,6 +387,51 @@ void main() {
     expect(find.text('Discard changes?'), findsOneWidget);
   });
 
+  testWidgets('Overwrite writes what is on screen, also when typing went on during the check', (tester) async {
+    final panel = _Panel()..reads.addAll(['motd=A\n', 'motd=server\n']);
+    final requests = await pumpEditor(tester, panel);
+
+    await type(tester, 'motd=B\n');
+    await tester.pump();
+    await tester.tap(saveButton);
+    // Straight into the field: the dialog may already hold the keyboard.
+    field(tester).controller!.text = 'motd=BC\n';
+    await tester.pumpPastSpinner();
+    expect(find.text('File changed on the server'), findsOneWidget);
+    await tester.tap(find.text('Overwrite'));
+    await tester.pumpAndSettle();
+
+    expect(writes(requests).single.body, 'motd=BC\n');
+    expect(find.text('Saved'), findsOneWidget);
+  });
+
+  testWidgets('Windows line endings survive a save that left one line without a break', (tester) async {
+    final panel = _Panel()..reads.addAll(['a\r\nb', 'a\r\nb', 'x']);
+    final requests = await pumpEditor(tester, panel);
+
+    for (final text in ['x', 'x\ny']) {
+      await type(tester, text);
+      await tester.pump();
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+    }
+    expect(writes(requests).map((request) => request.body), ['x', 'x\r\ny']);
+  });
+
+  testWidgets('text the editor could not open again is not written', (tester) async {
+    final panel = _Panel()..reads.add('motd=A\n');
+    final requests = await pumpEditor(tester, panel);
+
+    await type(tester, 'motd=B\x00\n');
+    await tester.pump();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+
+    expect(writes(requests), isEmpty);
+    expect(find.textContaining('Could not save.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'motd=B\x00\n');
+  });
+
   testWidgets('leaving with unsaved changes asks first', (tester) async {
     final panel = _Panel()..reads.add('motd=A\n');
     final requests = await pumpEditor(tester, panel);

@@ -30,11 +30,21 @@ bool sameBytes(List<int> a, List<int> b) {
   return true;
 }
 
+// What the panel (Laravel's TrimStrings) cuts off both ends of every name it is
+// sent: spaces, but also invisible characters that Dart's trim() keeps.
+final _panelTrims = RegExp(
+  r'^[\s\p{Cc}\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u2065\u2800\u3164\uFFA0\u{1D159}]'
+  r'|[\s\p{Cc}\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u2065\u2800\u3164\uFFA0\u{1D159}]$',
+  unicode: true,
+);
+
 /// A name that stays one entry inside its folder: no slash, no control
-/// character, no space at either end, and not `.` or `..`.
+/// character, not `.` or `..`, and nothing at either end that the panel cuts
+/// off. A listed name that fails this must not be sent: `config.yml ` would
+/// reach `config.yml`, and `.. ` the folder above.
 bool isValidEntryName(String name) =>
     name.isNotEmpty &&
-    name.trim() == name &&
+    !_panelTrims.hasMatch(name) &&
     name != '.' &&
     name != '..' &&
     !name.contains(RegExp(r'[/\x00-\x1f\x7f]'));
@@ -116,12 +126,12 @@ class DecodedTextFile {
 
 DecodedTextFile decodeTextFile(Uint8List bytes) {
   if (bytes.length > maxEditFileBytes) return const DecodedTextFile(problem: TextFileProblem.tooLarge);
-  // Read the mark off the bytes: utf8.decode would swallow it, and the file
-  // would lose it on the next save.
+  // Read the mark off the bytes: utf8.decode takes it out, and the file would
+  // lose it on the next save.
   final hasBom = bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
   final String body;
   try {
-    body = utf8.decode(hasBom ? Uint8List.sublistView(bytes, 3) : bytes);
+    body = utf8.decode(bytes);
   } on FormatException {
     return const DecodedTextFile(problem: TextFileProblem.binary);
   }
@@ -151,7 +161,9 @@ DecodedTextFile decodeTextFile(Uint8List bytes) {
 /// The bytes to write for the editor's [edited] text. Line breaks, the byte
 /// order mark and the last line break stay the file's, whatever the keyboard did.
 Uint8List encodeTextFile(TextFile file, String edited) {
-  var text = edited.replaceAll('\r\n', '\n');
+  // A lone '\r' can only be pasted in. Left alone it would save a file with
+  // mixed line breaks, which the editor then refuses to open.
+  var text = edited.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   if (file.endsWithLineBreak) {
     if (!text.endsWith('\n')) text += '\n';
   } else {

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../api_client.dart';
@@ -102,7 +104,12 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
       // A failed read leaves nothing to save: _file stays null.
       if (!mounted) return;
       setState(() {
-        _error = e is ApiException ? fileErrorMessage(e) : 'Something went wrong';
+        _error = switch (e) {
+          // Links are listed as files, so one that points to a folder gets here.
+          ApiException(statusCode: 400) => 'The panel can\'t open this as a file. It may be a link to a folder.',
+          ApiException() => fileErrorMessage(e),
+          _ => 'Something went wrong',
+        };
         _loading = false;
       });
     }
@@ -120,12 +127,8 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
       _error = null;
     });
     try {
-      final edited = _controller.text;
-      final bytes = encodeTextFile(file, edited);
-      if (bytes.length > maxEditFileBytes) {
-        // The editor never writes a file it would not open.
-        throw ApiException('The file is now larger than 1 MB, so it can\'t be saved from here.');
-      }
+      var edited = _controller.text;
+      var bytes = _encode(file, edited);
       // Read again first: the server or another user may have changed the
       // file since it was opened. A read that fails here stops the save.
       final onServer = await _api.readFile(widget.server.identifier, widget.path);
@@ -137,13 +140,22 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
           // Not the file the user started from. Their call, not ours.
           final overwrite = await _askOverwrite();
           if (!overwrite) return; // keep editing: not a failure, no error row
+          if (!mounted) return;
+          // They said yes to what is on screen, so not to an older text.
+          edited = _controller.text;
+          bytes = _encode(file, edited);
         }
-        if (!mounted) return;
         await _api.writeFile(widget.server.identifier, widget.path, bytes);
       }
       if (!mounted) return;
-      final saved = decodeTextFile(bytes).file;
-      if (saved == null) return;
+      final saved = TextFile(
+        text: decodeTextFile(bytes).file!.text, // _encode made sure of it
+        // Kept from the file: a text of one line no longer shows its style.
+        lineEnding: file.lineEnding,
+        endsWithLineBreak: file.endsWithLineBreak,
+        hasBom: file.hasBom,
+        bytes: bytes,
+      );
       // What is on the server now is the reference for the next save, and
       // the editor shows the text exactly as it was written, unless the user
       // kept typing while the save was on its way: that stays, still unsaved.
@@ -162,6 +174,20 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
       setState(() => _error = e is ApiException ? fileErrorMessage(e) : 'Something went wrong');
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// The bytes to write for [edited]. The editor never writes a file it would
+  /// not open again.
+  Uint8List _encode(TextFile file, String edited) {
+    final bytes = encodeTextFile(file, edited);
+    switch (decodeTextFile(bytes).problem) {
+      case null:
+        return bytes;
+      case TextFileProblem.tooLarge:
+        throw ApiException('The file is now larger than 1 MB, so it can\'t be saved from here.');
+      case TextFileProblem.binary || TextFileProblem.lineBreaks:
+        throw ApiException('The text holds a character that does not belong in a text file.');
     }
   }
 
@@ -275,6 +301,10 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
             expands: true,
             textAlignVertical: TextAlignVertical.top,
             keyboardType: TextInputType.multiline,
+            // Config files hold passwords, and a corrected word breaks them.
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
             decoration: const InputDecoration(border: InputBorder.none, contentPadding: EdgeInsets.all(12)),
           ),

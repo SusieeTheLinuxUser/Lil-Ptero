@@ -253,8 +253,17 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
     }
   }
 
+  /// Runs [action] unless the panel would take the entry's name for another
+  /// one (it cuts spaces and invisible characters off the ends).
+  void _ifReachable(FileEntry entry, VoidCallback action) {
+    if (isValidEntryName(entry.name)) return action();
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('This name has spaces or hidden characters the panel can\'t handle. Use SFTP for it.'),
+    ));
+  }
+
   void _entryAction(FileEntry entry, _EntryAction action) =>
-      action == _EntryAction.rename ? _rename(entry) : _delete(entry);
+      _ifReachable(entry, () => action == _EntryAction.rename ? _rename(entry) : _delete(entry));
 
   @override
   Widget build(BuildContext context) {
@@ -360,10 +369,14 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
 
   Widget _tile(FileEntry entry) {
     final changed = formatDateTime(entry.modifiedAt);
-    final kind = entry.isFile ? 'File' : 'Folder';
-    final size = entry.isFile ? formatBytes(entry.sizeBytes) : 'Folder';
+    final kind = entry.isSymlink ? 'Link' : (entry.isFile ? 'File' : 'Folder');
+    final size = entry.isFile && !entry.isSymlink ? formatBytes(entry.sizeBytes) : kind;
     return ListTile(
-      leading: Icon(entry.isFile ? Icons.insert_drive_file_outlined : Icons.folder_outlined),
+      leading: Icon(entry.isSymlink
+          ? Icons.link
+          : entry.isFile
+              ? Icons.insert_drive_file_outlined
+              : Icons.folder_outlined),
       // TalkBack reads "File server.properties, 1.2 KB, changed 2024-05-01
       // 12:34" instead of a bare name and a bare number.
       title: Semantics(
@@ -380,7 +393,8 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      onTap: entry.isFile ? () => _openFile(entry) : () => _open(joinPath(_path, entry.name)),
+      onTap: () => _ifReachable(
+          entry, () => entry.isFile ? _openFile(entry) : _open(joinPath(_path, entry.name))),
       trailing: PopupMenuButton<_EntryAction>(
         tooltip: 'Actions for ${entry.name}',
         onSelected: (action) => _entryAction(entry, action),

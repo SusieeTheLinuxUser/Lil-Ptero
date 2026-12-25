@@ -38,7 +38,8 @@ Files: `lib/screens/`, `lib/widgets/resource_gauge.dart`, `assets/icon/`. The co
 
 - A file opens in the editor only if it is valid UTF-8, has no NUL byte, is at most 1 MB, and its line breaks are all LF or all CRLF. Anything else shows the reason and no editor. The rules are in `lib/files.dart` (`decodeTextFile`) and are tested without widgets.
 - The listing's size is passed in (`sizeBytes`), so a file known to be too large is never downloaded.
-- The editor works on `\n` text with no byte order mark. On save, `encodeTextFile` puts back the file's own line endings, mark and last line break. An untouched file is written back byte for byte.
+- The editor works on `\n` text with no byte order mark. On save, `encodeTextFile` puts back the file's own line endings, mark and last line break. An untouched file is written back byte for byte. Text it could not open again (a pasted NUL) is refused before the write.
+- The panel lists every link as a file. The tab shows it as a link; one that points to a folder can't be opened (the panel answers 400) and the editor says so.
 - A failed read leaves `_file` null: no Save button, and `_save` does nothing.
 - Save reads the file again first. If it changed on the server since it was opened (or last saved), it asks before overwriting. If that read fails, nothing is written. If the server already has the new text (an earlier save whose answer was lost), nothing is written either.
 - A failed save keeps the text on screen and shows the reason with a Retry.

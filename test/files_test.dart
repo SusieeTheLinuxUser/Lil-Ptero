@@ -52,8 +52,11 @@ void main() {
     });
 
     test('refuses names that would leave the folder or break the listing', () {
-      for (final name in ['', ' ', ' plugins', 'plugins ', '.', '..', 'a/b', '/etc', 'a\nb', 'a\x00b']) {
-        expect(isValidEntryName(name), isFalse, reason: name);
+      for (final name in [
+        '', ' ', ' plugins', 'plugins ', '.', '..', 'a/b', '/etc', 'a\nb', 'a\x00b', //
+        '.. ', '. ', '..\u200b', 'config.yml\u200b', '\u2800config.yml', 'config.yml\u00a0',
+      ]) {
+        expect(isValidEntryName(name), isFalse, reason: name.codeUnits.toString());
       }
     });
   });
@@ -206,6 +209,7 @@ void main() {
       'a\r\nb',
       '\uFEFFmotd=A\n',
       '\uFEFFa\r\n',
+      '\uFEFF\uFEFFa\n', // a second mark is part of the text
     ];
 
     test('an untouched file is written back byte for byte', () {
@@ -219,6 +223,11 @@ void main() {
       expect(saved(textFile('a\r\nb\r\n'), 'a\nb\nc\n'), 'a\r\nb\r\nc\r\n');
       expect(saved(textFile('a\r\nb'), 'a\r\nb\r\nx'), 'a\r\nb\r\nx'); // a stray CRLF is not doubled
       expect(saved(textFile('a\r\n'), 'x'), 'x\r\n');
+    });
+
+    test('a pasted old Mac line break becomes the file\'s own', () {
+      expect(saved(textFile('a\n'), 'b\rc\n'), 'b\nc\n');
+      expect(saved(textFile('a\r\n'), 'b\rc\n'), 'b\r\nc\r\n');
     });
 
     test('Linux line endings stay Linux', () {

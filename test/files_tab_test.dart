@@ -509,6 +509,44 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final name in ['config.yml ', 'config.yml\u200b', '.. ', '. ', '..\u200b']) {
+    testWidgets('a name the panel would trim is never opened, renamed or deleted: ${name.codeUnits}', (tester) async {
+      final requests = await pumpServer(tester, onRequest: (request) async {
+        if (!request.url.path.endsWith('/files/list')) return panel(request);
+        return http.Response.bytes(utf8.encode(listing([entry('eula.txt'), entry(name, isFile: false)])), 200,
+            headers: {'content-type': 'application/json'});
+      });
+      await openFilesTab(tester);
+      final before = requests.length;
+
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+      for (final action in ['Rename', 'Delete']) {
+        await openActions(tester, name);
+        await choose(tester, action);
+        expect(find.byType(AlertDialog), findsNothing, reason: action);
+      }
+      expect(find.textContaining('Use SFTP'), findsOneWidget);
+      expect(requests.skip(before).where((r) => r.url.path.contains('/files/')), isEmpty);
+    });
+  }
+
+  testWidgets('a link is shown as a link, and one to a folder says why it does not open', (tester) async {
+    await pumpServer(tester, onRequest: (request) async {
+      if (request.url.path.endsWith('/files/contents')) return http.Response('', 400);
+      if (!request.url.path.endsWith('/files/list')) return panel(request);
+      final link = entry('world');
+      (link['attributes']! as Map)['is_symlink'] = true;
+      return http.Response(listing([link]), 200);
+    });
+    await openFilesTab(tester);
+    expect(find.byIcon(Icons.link), findsOneWidget);
+
+    await tester.tap(find.text('world'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('It may be a link to a folder'), findsOneWidget);
+  });
+
   testWidgets('a failed delete says so and the list stays', (tester) async {
     onChange = (request) async => http.Response('', 500);
     addTearDown(() => onChange = null);
