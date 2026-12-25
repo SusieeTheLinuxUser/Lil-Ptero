@@ -70,3 +70,11 @@ String formatUptime(Duration uptime) {
   if (uptime.inHours < 24) return '${uptime.inHours}h ${uptime.inMinutes % 60}m';
   return '${uptime.inDays}d ${uptime.inHours % 24}h';
 }
+
+/// `2024-05-01 12:34` in the phone's time zone; an empty string for none.
+String formatDateTime(DateTime? time) {
+  if (time == null) return '';
+  final local = time.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
+}

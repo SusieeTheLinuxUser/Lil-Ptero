@@ -4,14 +4,15 @@ import '../api_client.dart';
 import '../credentials.dart';
 import '../models.dart';
 import 'console_tab.dart';
+import 'files_tab.dart';
 import 'overview_tab.dart';
 
 class ServerDetailScreen extends StatefulWidget {
   final Credentials credentials;
   final PteroServer server;
 
-  /// Overrides the API client both tabs use, for widget tests (same role as
-  /// the console tab's).
+  /// Overrides the API client all three tabs use, for widget tests (same role
+  /// as the console tab's).
   final PterodactylApiClient? apiClient;
   const ServerDetailScreen(
       {super.key, required this.credentials, required this.server, this.apiClient});
@@ -26,7 +27,7 @@ class _ServerDetailScreenState extends State<ServerDetailScreen> with SingleTick
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
   }
 
   @override
@@ -42,7 +43,7 @@ class _ServerDetailScreenState extends State<ServerDetailScreen> with SingleTick
         title: Text(widget.server.name),
         bottom: TabBar(
           controller: _tabController,
-          tabs: const [Tab(text: 'Overview'), Tab(text: 'Console')],
+          tabs: const [Tab(text: 'Overview'), Tab(text: 'Console'), Tab(text: 'Files')],
         ),
       ),
       body: TabBarView(
@@ -50,6 +51,11 @@ class _ServerDetailScreenState extends State<ServerDetailScreen> with SingleTick
         children: [
           OverviewTab(credentials: widget.credentials, server: widget.server, apiClient: widget.apiClient),
           ConsoleTab(
+              credentials: widget.credentials,
+              server: widget.server,
+              tabController: _tabController,
+              apiClient: widget.apiClient),
+          FilesTab(
               credentials: widget.credentials,
               server: widget.server,
               tabController: _tabController,
