@@ -140,4 +140,51 @@ void main() {
       expect(parseServerState(null), ServerState.unknown);
     });
   });
+
+  group('FileEntry.fromJson', () {
+    test('parses the panel file_object attributes', () {
+      final entry = FileEntry.fromJson({
+        'object': 'file_object',
+        'attributes': {
+          'name': 'server.properties',
+          'mode': 33188,
+          'mode_bits': '100644',
+          'size': 1234,
+          'is_file': true,
+          'is_symlink': false,
+          'mimetype': 'text/plain',
+          'created_at': '2024-05-01T12:00:00+00:00',
+          'modified_at': '2024-05-01T12:34:56+00:00',
+        },
+      });
+
+      expect(entry.name, 'server.properties');
+      expect(entry.isFile, isTrue);
+      expect(entry.isSymlink, isFalse);
+      expect(entry.sizeBytes, 1234);
+      expect(entry.mimetype, 'text/plain');
+      expect(entry.modifiedAt, DateTime.utc(2024, 5, 1, 12, 34, 56));
+    });
+
+    test('a folder is not a file, and optional fields have defaults', () {
+      final folder = FileEntry.fromJson({
+        'attributes': {'name': 'world', 'is_file': false, 'is_symlink': true},
+      });
+
+      expect(folder.isFile, isFalse);
+      expect(folder.isSymlink, isTrue);
+      expect(folder.sizeBytes, 0);
+      expect(folder.mimetype, 'application/octet-stream');
+      expect(folder.modifiedAt, isNull);
+    });
+
+    test('a date it cannot read is left out instead of throwing', () {
+      final entry = FileEntry.fromJson({'name': 'logs', 'is_file': false, 'modified_at': 'not a date'});
+      expect(entry.modifiedAt, isNull);
+    });
+
+    test('an entry without a name is a broken listing, not an empty row', () {
+      expect(() => FileEntry.fromJson({'attributes': {'is_file': true}}), throwsA(isA<TypeError>()));
+    });
+  });
 }

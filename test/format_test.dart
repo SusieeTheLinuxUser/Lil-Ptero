@@ -133,4 +133,21 @@ void main() {
       expect(normalizePanelUrl('//host?u=https://x'), 'https://host');
     });
   });
+
+  group('formatDateTime', () {
+    test('year, month, day, hour and minute, each padded', () {
+      expect(formatDateTime(DateTime(2024, 5, 1, 12, 34, 56)), '2024-05-01 12:34');
+      expect(formatDateTime(DateTime(2024, 11, 30, 9, 5)), '2024-11-30 09:05');
+    });
+
+    test('a time from the panel (UTC) is shown in the phone\'s time zone', () {
+      final utc = DateTime.utc(2024, 5, 1, 12, 0);
+      final shownInUtcTime = formatDateTime(utc) == '2024-05-01 12:00';
+      expect(shownInUtcTime, utc.toLocal().timeZoneOffset == Duration.zero);
+    });
+
+    test('no date is an empty string', () {
+      expect(formatDateTime(null), '');
+    });
+  });
 }

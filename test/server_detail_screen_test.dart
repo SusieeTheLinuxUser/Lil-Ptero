@@ -40,7 +40,7 @@ void main() {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
   }
 
-  testWidgets('shows the server name, both tabs and the live overview gauges', (tester) async {
+  testWidgets('shows the server name, all three tabs and the live overview gauges', (tester) async {
     const server = PteroServer(identifier: 'abc', name: 'Survival');
     await pumpDetail(tester, server: server, onRequest: (_) async => http.Response(resourcesBody(), 200));
     await tester.pumpAndSettle();
@@ -48,6 +48,7 @@ void main() {
     expect(find.text('Survival'), findsOneWidget); // the app bar
     expect(find.text('Overview'), findsOneWidget);
     expect(find.text('Console'), findsOneWidget);
+    expect(find.text('Files'), findsOneWidget);
     expect(find.text('42.0%'), findsOneWidget);
     expect(find.text('512.0 MB'), findsOneWidget);
   });
