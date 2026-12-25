@@ -5,6 +5,7 @@ import '../credentials.dart';
 import '../files.dart';
 import '../format.dart';
 import '../models.dart';
+import 'file_editor_screen.dart';
 
 /// The Files tab: one folder of the server at a time.
 class FilesTab extends StatefulWidget {
@@ -98,6 +99,22 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
       _error = null;
     });
     _load();
+  }
+
+  Future<void> _openFile(FileEntry entry) async {
+    var saved = false;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => FileEditorScreen(
+        credentials: widget.credentials,
+        server: widget.server,
+        path: joinPath(_path, entry.name),
+        sizeBytes: entry.sizeBytes,
+        apiClient: _api,
+        onSaved: () => saved = true,
+      ),
+    ));
+    // A save changed the file, so its size and date in the listing did too.
+    if (mounted && saved) _load();
   }
 
   @override
@@ -218,7 +235,7 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      onTap: entry.isFile ? null : () => _open(joinPath(_path, entry.name)),
+      onTap: entry.isFile ? () => _openFile(entry) : () => _open(joinPath(_path, entry.name)),
     );
   }
 }

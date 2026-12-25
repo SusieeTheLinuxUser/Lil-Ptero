@@ -36,10 +36,13 @@ void main() {
   ]);
   final plugins = listing([entry('EssentialsX', isFile: false), entry('config.yml', size: 300)]);
   final essentials = listing([entry('usercache.yml', size: 90)]);
+  var fileText = 'motd=A\n'; // what a read of server.properties returns
 
-  /// A panel with the three folders above; anything else under /files is a 404.
+  /// A panel with the three folders above. Anything else under /files is a 404.
   Future<http.Response> panel(http.Request request) async {
     if (request.url.path.endsWith('/resources')) return http.Response(resourcesBody(), 200);
+    if (request.url.path.endsWith('/files/contents')) return http.Response(fileText, 200);
+    if (request.url.path.endsWith('/files/write')) return http.Response('', 204);
     return switch (request.url.queryParameters['directory']) {
       '/' => http.Response(root, 200),
       '/Plugins' => http.Response(plugins, 200),
@@ -263,6 +266,35 @@ void main() {
     await openFilesTab(tester);
 
     expect(find.text('This folder is empty'), findsOneWidget);
+  });
+
+  testWidgets('tapping a file opens it in the editor, and a saved edit refreshes the listing', (tester) async {
+    final requests = await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+
+    await tester.tap(find.text('server.properties'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'server.properties'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'motd=A\n');
+    expect(
+      requests.where((request) => request.url.path.endsWith('/files/contents')).single.url.queryParameters,
+      {'file': '/server.properties'},
+    );
+
+    await tester.enterText(find.byType(TextField), 'motd=B\n');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+    expect(requests.where((request) => request.url.path.endsWith('/files/write')).single.bodyBytes,
+        utf8.encode('motd=B\n'));
+
+    // Saved, so back leaves without asking, and the listing is asked for again.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(foldersAsked(requests), ['/', '/']);
+    expect(find.widgetWithText(AppBar, 'server.properties'), findsNothing);
+    expect(find.text('Survival'), findsOneWidget);
+    expect(find.text('server.properties'), findsOneWidget);
   });
 
   for (final lateAnswerIsError in [false, true]) {
