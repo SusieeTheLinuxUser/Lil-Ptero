@@ -16,15 +16,51 @@ Files: `lib/screens/`, `lib/widgets/resource_gauge.dart`, `assets/icon/`. The co
 - `_busy` and `_confirming` stop a fast second tap from sending a power action twice or opening two dialogs.
 - Polling pauses while the app is in the background.
 
+## Files tab
+
+`lib/screens/files_tab.dart`. New, and not tried on a real panel yet.
+
+- The tab is the third one (`FilesTab.tabIndex`). Its `PopScope` takes the back button only while the tab is on screen and below the root: from Overview or Console, back still leaves the server screen.
+- It stays alive across tab switches, so the folder the user opened is still there when they come back.
+- Folders first, then files, each sorted by name ignoring case (`sortFileEntries`). A row shows the size and the date for a file, and the date for a folder.
+- `_generation` drops a listing for a folder the user already left, so a slow answer can't replace what is on screen.
+- Like the server list: error and empty views are always-scrollable lists, and a failed refresh keeps the list and shows a SnackBar. A failed listing shows its text and Retry.
+- Error texts come from `fileErrorMessage` (403 account not allowed, 404 gone, 409 server busy, 429 too many requests). They never name the file or folder.
+- Each row has a menu with Rename and Delete; the path line has the Up button, one link per folder above, and New folder.
+- New folder and rename refuse a name that is already in the listing, or one that is empty, has a slash or control character, or is `.` or `..` (`isValidEntryName`). Names are case-sensitive, as on the server.
+- Delete always asks first and names what will go ("Delete the folder world and everything in it?").
+- After every change the listing is asked for again, so the screen shows what the panel really has. A rename onto a taken name is refused by the server (HTTP 400): the tab shows that as an error, never as a success.
+- `_busy` and `_confirming` are set before the first `await`, so a fast second tap sends one request.
+
+## Text editor
+
+`lib/screens/file_editor_screen.dart`, on top of the Files tab.
+
+- A file opens in the editor only if it is valid UTF-8, has no NUL byte, is at most 1 MB, and its line breaks are all LF or all CRLF. Anything else shows the reason and no editor. The rules are in `lib/files.dart` (`decodeTextFile`) and are tested without widgets.
+- The listing's size is passed in (`sizeBytes`), so a file known to be too large is never downloaded.
+- The editor works on `\n` text with no byte order mark. On save, `encodeTextFile` puts back the file's own line endings, mark and last line break. An untouched file is written back byte for byte.
+- A failed read leaves `_file` null: no Save button, and `_save` does nothing.
+- Save reads the file again first. If it changed on the server since it was opened (or last saved), it asks before overwriting. If that read fails, nothing is written. If the server already has the new text (an earlier save whose answer was lost), nothing is written either.
+- A failed save keeps the text on screen and shows the reason with a Retry.
+- Leaving with unsaved changes asks first (`PopScope(canPop: !_dirty && !_saving)`). In the middle of a save, back does nothing until the save is over.
+- After a save the tab refreshes its listing (`onSaved`).
+
+Every dialog button uses `closeDialog` (`lib/widgets/dialogs.dart`): two taps landing in the same frame would otherwise pop the dialog and then the screen behind it.
+
+Needs a real phone and panel: how the keyboard behaves with a long line, and how fast a 1 MB file edits.
+
 ## Screen readers
 
 The labels on the command field, the send button, the gauges and the settings button are for TalkBack: it reads "CPU 42.0%" instead of a bare number. Covered by `test/semantics_test.dart`.
+
+In the Files tab the Up and New folder buttons, the menu on each row and the editor's Save button have tooltips, and a row is one node: "File server.properties, 1.2 KB, changed 2024-05-01 12:34".
 
 ## Test seams
 
 Optional constructor parameters let widget tests pass in fakes. Don't remove them to simplify a constructor.
 
-- `apiClient` on Setup, Server List, Server Detail, Overview and Console.
+- `apiClient` on Setup, Server List, Server Detail, Overview, Console and Files.
+- `apiClient` on the editor too. Its `sizeBytes` and `onSaved` are how the Files tab passes what it knows.
 - `socketFactory` and `httpClientFactory` on Console.
 - `fdroidClient` in `lib/update_check.dart` and `lib/update_prefs.dart`.
 
@@ -32,7 +68,8 @@ Who closes the API client:
 
 - Setup closes only one it made. An injected one goes on to the server list after login.
 - Server List closes the one it uses, injected or not.
-- Overview and Console close only the ones they made; the injected one is shared.
+- Overview, Console and Files close only the ones they made; the injected one is shared.
+- The Files tab hands its client to the editor it opens. An editor that had to make its own closes that one.
 
 ## App icon
 

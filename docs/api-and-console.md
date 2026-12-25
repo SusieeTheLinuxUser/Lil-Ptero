@@ -1,6 +1,6 @@
 # API and console
 
-Files: `lib/api_client.dart`, `lib/format.dart`, `lib/console_socket.dart`, `lib/screens/console_tab.dart`, `lib/models.dart`.
+Files: `lib/api_client.dart`, `lib/format.dart`, `lib/files.dart`, `lib/console_socket.dart`, `lib/screens/console_tab.dart`, `lib/models.dart`.
 
 ## The Pterodactyl Client API
 
@@ -11,6 +11,14 @@ Base path `{panel_url}/api/client`, headers `Authorization: Bearer {api_key}` an
 - `GET /api/client/servers/{id}/resources`: live stats, polled
 - `POST /api/client/servers/{id}/power`: `{"signal": "start"|"stop"|"restart"|"kill"}`
 - `GET /api/client/servers/{id}/websocket`: a short-lived token and the `wss://` URL of the console
+- `GET /api/client/servers/{id}/files/list?directory={path}`: one folder of the server
+- `GET /api/client/servers/{id}/files/contents?file={path}`: the file itself, as `text/plain`
+- `POST /api/client/servers/{id}/files/write?file={path}`: the body is the new text, also `text/plain`
+- `POST /api/client/servers/{id}/files/create-folder`: `{"name": "...", "root": "/path"}`
+- `PUT /api/client/servers/{id}/files/rename`: `{"root": "/path", "files": [{"from": "...", "to": "..."}]}`
+- `POST /api/client/servers/{id}/files/delete`: `{"root": "/path", "files": ["..."]}`
+
+Paths start with a slash from the server root (`/plugins`), the way the panel's own front-end sends them. The file calls need `file.read`, `file.read-content`, `file.create`, `file.update` and `file.delete`; a subuser without one gets a 403.
 
 `listServers()` follows `meta.pagination.total_pages` and stops at `maxServerPages` (50). The watcher gets every page too.
 
@@ -20,6 +28,18 @@ Base path `{panel_url}/api/client`, headers `Authorization: Bearer {api_key}` an
 - A payload number out of range (`1e999`) throws `UnsupportedError` from `num.toInt()`, not `TypeError`. That is why `_get` catches both.
 - Error messages are shown on screen, so they never contain a response body, a URL or a credential. Transport errors are replaced with a plain text for the same reason: they repeat the full URL.
 - Redirects are never followed. A 3xx gets its own message telling the user to enter the address the panel really opens at.
+
+`_send` is two steps: `_exchange` sends the request and turns every failure into an `ApiException`; the JSON decoding comes after. A file's text is not JSON, so `readFile` stops at `_exchange` and returns the bytes.
+
+## Files
+
+The rules of the editor itself (what is editable, how a file is written back exactly) are in `lib/files.dart` and described in [screens.md](screens.md). This is about the calls.
+
+- A file or folder name can hold a space, `#`, `?`, `%`, `+` or accents. It goes into the URL only as a query value that `Uri` builds (`_request`'s `query`), so it is encoded exactly once. Pasting it into the path string would cut it at the `#`, and encoding it by hand first would encode the `%` twice. For rename, delete and create-folder the names are in the JSON body, untouched.
+- `readFile` returns the bytes as they came. Deciding whether they are text is the editor's job (`decodeTextFile`), never the client's.
+- `writeFile` sends the bytes with `Content-Type: text/plain; charset=utf-8`, the way the panel's own front-end does. Any 2xx answer counts as saved.
+- The server never replaces a file on rename (Wings uses `RENAME_NOREPLACE`) and answers 400 when the name is taken. A rename whose source is missing answers 204 and does nothing, which is why the Files tab refreshes the listing after every change.
+- The panel refuses to read a file above its own edit limit (4 MB by default) with a 400. The app's limit is lower: 1 MB (`maxEditFileBytes`), checked from the listing before downloading and again from the bytes.
 
 ## Panel URLs (`normalizePanelUrl`)
 
@@ -65,5 +85,9 @@ In `console_tab.dart`:
 ## Tests
 
 `test/api_client_test.dart`, `test/format_test.dart`, `test/console_state_test.dart`, `test/console_socket_test.dart` (a loopback server), `test/console_tab_test.dart`. Widget tests let stream cleanup finish with `tester.runAsync` before checking the next UI state.
+
+For files: `test/files_api_test.dart` (the calls, against a `MockClient`), `test/files_test.dart` (the pure rules in `lib/files.dart`), `test/files_tab_test.dart` and `test/file_editor_test.dart` (the tab and the editor against a fake panel). The editor's Save button spins while a save is on its way, so those tests pump past it with fixed steps instead of `pumpAndSettle`.
+
+Needs a real phone and panel: everything about files. The feature is new and was only ever run against fakes.
 
 Needs a real phone and panel: token renewal, losing the network, switching from Wi-Fi to mobile data, and leaving the app while it connects.
