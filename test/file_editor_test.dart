@@ -404,6 +404,24 @@ void main() {
     expect(field(tester).controller!.text, 'motd=B\n'); // and so is the edit
   });
 
+  testWidgets('a double tap on Discard leaves the editor only, not the page behind it', (tester) async {
+    final panel = _Panel()..reads.add('motd=A\n');
+    final requests = await pumpEditor(tester, panel);
+    await type(tester, 'motd=B\n');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    // Two taps landing in the same frame on the dialog's button.
+    final onPressed = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Discard')).onPressed!;
+    onPressed();
+    onPressed();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Outside'), findsOneWidget);
+    expect(writes(requests), isEmpty);
+  });
+
   testWidgets('with nothing changed, back leaves without asking', (tester) async {
     final panel = _Panel()..reads.add('motd=A\n');
     await pumpEditor(tester, panel);

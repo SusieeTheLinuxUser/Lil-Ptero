@@ -4,6 +4,7 @@ import '../api_client.dart';
 import '../credentials.dart';
 import '../files.dart';
 import '../models.dart';
+import '../widgets/dialogs.dart';
 
 /// One text file of the server in an editor. Nothing is ever written from a
 /// read that failed or was refused, and before every save the file is read
@@ -170,9 +171,9 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
         content: Text(
             '${baseName(widget.path)} is not the same as when you opened it. Overwrite it with what is on screen?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep editing')),
+          TextButton(onPressed: () => closeDialog(context, false), child: const Text('Keep editing')),
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => closeDialog(context, true),
             style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
             child: const Text('Overwrite'),
           ),
@@ -189,9 +190,9 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
         title: const Text('Discard changes?'),
         content: Text('You changed ${baseName(widget.path)} and didn\'t save it.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep editing')),
+          TextButton(onPressed: () => closeDialog(context, false), child: const Text('Keep editing')),
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => closeDialog(context, true),
             style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
             child: const Text('Discard'),
           ),

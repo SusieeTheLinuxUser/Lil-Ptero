@@ -34,15 +34,22 @@ void main() {
     entry('Plugins', isFile: false, modified: '2024-06-03T10:15:00+00:00'),
     entry('eula.txt', size: 20),
   ]);
-  final plugins = listing([entry('EssentialsX', isFile: false), entry('config.yml', size: 300)]);
+  final plugins = listing([
+    entry('EssentialsX', isFile: false),
+    entry('config.yml', size: 300),
+    entry('my #50%+ó?.txt', size: 7),
+  ]);
   final essentials = listing([entry('usercache.yml', size: 90)]);
   var fileText = 'motd=A\n'; // what a read of server.properties returns
+  // What the panel answers a change (new folder, rename, delete) with.
+  Future<http.Response> Function(http.Request request)? onChange;
 
   /// A panel with the three folders above. Anything else under /files is a 404.
   Future<http.Response> panel(http.Request request) async {
     if (request.url.path.endsWith('/resources')) return http.Response(resourcesBody(), 200);
     if (request.url.path.endsWith('/files/contents')) return http.Response(fileText, 200);
     if (request.url.path.endsWith('/files/write')) return http.Response('', 204);
+    if (request.method != 'GET') return onChange == null ? http.Response('', 204) : await onChange!(request);
     return switch (request.url.queryParameters['directory']) {
       '/' => http.Response(root, 200),
       '/Plugins' => http.Response(plugins, 200),
@@ -325,4 +332,241 @@ void main() {
       expect(find.text('That file or folder is gone. Refresh the list.'), findsNothing);
     });
   }
+
+  /// Every change the tab sent (new folder, rename, delete), in order.
+  List<http.Request> changes(List<http.Request> requests) => requests
+      .where((request) => request.method != 'GET' && request.url.path.contains('/files/'))
+      .where((request) => !request.url.path.endsWith('/files/write'))
+      .toList();
+
+  Future<void> openActions(WidgetTester tester, String name) async {
+    await tester.tap(find.byTooltip('Actions for $name'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> choose(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> typeName(WidgetTester tester, String name) async {
+    await tester.enterText(find.byType(TextFormField), name);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('new folder: a taken or unusable name is refused here, a good one is created in the open folder',
+      (tester) async {
+    final requests = await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+
+    await tester.tap(find.byTooltip('New folder'));
+    await tester.pumpAndSettle();
+    expect(find.text('New folder'), findsOneWidget);
+
+    // On the server, names are case-sensitive: "plugins" would be a second folder.
+    for (final refused in ['Plugins', '   ', 'a/b', '..', 'world ']) {
+      await typeName(tester, refused);
+      await tester.tap(find.widgetWithText(TextButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(find.text('New folder'), findsOneWidget, reason: refused); // still asking
+      expect(find.byType(TextFormField), findsOneWidget);
+    }
+    expect(changes(requests), isEmpty); // nothing was sent for any of them
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Plugins'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('New folder'));
+    await tester.pumpAndSettle();
+    await typeName(tester, '  builds  '); // spaces at the ends are not part of the name
+    expect(find.textContaining("can't be used"), findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    expect(jsonDecode(changes(requests).single.body), {'name': 'builds', 'root': '/Plugins'});
+    expect(changes(requests).single.method, 'POST');
+    expect(changes(requests).single.url.path, '/api/client/servers/abc/files/create-folder');
+    expect(foldersAsked(requests), ['/', '/Plugins', '/Plugins']); // asked again to show it
+  });
+
+  testWidgets('rename refuses a name that is already taken without asking the panel; a free one goes through',
+      (tester) async {
+    final requests = await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+
+    await openActions(tester, 'world');
+    await choose(tester, 'Rename');
+    expect(tester.widget<TextFormField>(find.byType(TextFormField)).initialValue, 'world');
+
+    for (final refused in ['Plugins', 'world', 'eula.txt']) {
+      await typeName(tester, refused);
+      await tester.tap(find.widgetWithText(TextButton, 'Rename'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextFormField), findsOneWidget, reason: refused); // still asking
+    }
+    await typeName(tester, 'Plugins');
+    expect(find.text('Something with this name is already in this folder.'), findsOneWidget);
+    await typeName(tester, 'world');
+    expect(find.text('Enter a different name.'), findsOneWidget);
+    expect(changes(requests), isEmpty);
+
+    await typeName(tester, 'world 2');
+    await tester.tap(find.widgetWithText(TextButton, 'Rename'));
+    await tester.pumpAndSettle();
+
+    final rename = changes(requests).single;
+    expect(rename.method, 'PUT');
+    expect(rename.url.path, '/api/client/servers/abc/files/rename');
+    expect(jsonDecode(rename.body), {
+      'root': '/',
+      'files': [
+        {'from': 'world', 'to': 'world 2'}
+      ],
+    });
+    expect(foldersAsked(requests), ['/', '/']);
+  });
+
+  for (final (status, message) in <(int, String)>[
+    (400, 'The panel refused the new name. Something with it may already exist.'),
+    (403, 'This account is not allowed to do that. Subusers need the file permissions.'),
+    (409, 'The server is busy right now. Try again in a moment.'),
+  ]) {
+    testWidgets('a rename the panel refuses (HTTP $status) is reported, never shown as done', (tester) async {
+      addTearDown(() => onChange = null);
+      onChange = (request) async => http.Response('', status);
+      var listings = 0;
+      final requests = await pumpServer(tester, onRequest: (request) async {
+        if (request.url.path.endsWith('/files/list')) listings++;
+        return panel(request);
+      });
+      await openFilesTab(tester);
+
+      await openActions(tester, 'world');
+      await choose(tester, 'Rename');
+      await typeName(tester, 'renamed');
+      await tester.tap(find.widgetWithText(TextButton, 'Rename'));
+      await tester.pumpAndSettle();
+
+      expect(changes(requests), hasLength(1));
+      expect(listings, 2); // the list is asked for again: it may be out of date
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('world'), findsOneWidget); // the old name is still the truth on screen
+    });
+  }
+
+  testWidgets('delete always asks first and names what will go', (tester) async {
+    final requests = await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+
+    await openActions(tester, 'server.properties');
+    await choose(tester, 'Delete');
+    expect(find.text('Delete server.properties?'), findsOneWidget);
+    expect(find.text("This can't be undone."), findsOneWidget);
+    expect(changes(requests), isEmpty); // nothing before the answer
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(changes(requests), isEmpty);
+    expect(find.text('server.properties'), findsOneWidget);
+
+    await openActions(tester, 'server.properties');
+    await choose(tester, 'Delete');
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(changes(requests).single.body), {'root': '/', 'files': ['server.properties']});
+    expect(changes(requests).single.method, 'POST');
+    expect(foldersAsked(requests), ['/', '/']);
+
+    // A folder says so, and that everything inside goes with it.
+    await openActions(tester, 'world');
+    await choose(tester, 'Delete');
+    expect(find.text('Delete the folder world and everything in it?'), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(changes(requests).last.body), {'root': '/', 'files': ['world']});
+  });
+
+  testWidgets('a double tap on Delete sends one delete and leaves the screen alone', (tester) async {
+    final gate = Completer<http.Response>();
+    onChange = (request) async => gate.future;
+    addTearDown(() => onChange = null);
+    final requests = await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+    await openActions(tester, 'world');
+    await choose(tester, 'Delete');
+
+    // Two taps landing in the same frame: the dialog's button is still there.
+    final onPressed = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Delete')).onPressed!;
+    onPressed();
+    onPressed();
+    await tester.pumpAndSettle();
+
+    expect(changes(requests), hasLength(1));
+    expect(find.text('Outside'), findsNothing); // the server screen was not popped too
+    expect(find.text('Survival'), findsOneWidget);
+    gate.complete(http.Response('', 204));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a failed delete says so and the list stays', (tester) async {
+    onChange = (request) async => http.Response('', 500);
+    addTearDown(() => onChange = null);
+    final requests = await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+
+    await openActions(tester, 'eula.txt');
+    await choose(tester, 'Delete');
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
+    await tester.pumpAndSettle();
+
+    expect(changes(requests), hasLength(1));
+    expect(find.text('Request failed (500)'), findsOneWidget);
+    expect(find.text('eula.txt'), findsOneWidget);
+    expect(find.byTooltip('New folder'), findsOneWidget);
+  });
+
+  testWidgets('names with spaces, #, ?, %, + and accents go through new folder, rename and delete untouched',
+      (tester) async {
+    final requests = await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+    await tester.tap(find.text('Plugins'));
+    await tester.pumpAndSettle();
+
+    await openActions(tester, 'my #50%+ó?.txt');
+    await choose(tester, 'Rename');
+    await typeName(tester, 'renamed #?% +.txt');
+    await tester.tap(find.widgetWithText(TextButton, 'Rename'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(changes(requests).last.body), {
+      'root': '/Plugins',
+      'files': [
+        {'from': 'my #50%+ó?.txt', 'to': 'renamed #?% +.txt'}
+      ],
+    });
+    expect(changes(requests).last.url.hasQuery, isFalse);
+
+    await tester.tap(find.byTooltip('New folder'));
+    await tester.pumpAndSettle();
+    await typeName(tester, 'nowy #folder +%');
+    await tester.tap(find.widgetWithText(TextButton, 'Create'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(changes(requests).last.body), {'name': 'nowy #folder +%', 'root': '/Plugins'});
+
+    await openActions(tester, 'EssentialsX');
+    await choose(tester, 'Delete');
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(changes(requests).last.body), {'root': '/Plugins', 'files': ['EssentialsX']});
+  });
+
+  testWidgets('the new folder button and the row menus tell a screen reader what they are', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+
+    expect(tester.getSemantics(find.byIcon(Icons.create_new_folder_outlined)).tooltip, 'New folder');
+    expect(tester.getSemantics(find.byIcon(Icons.more_vert).first).tooltip, 'Actions for Plugins');
+    handle.dispose();
+  });
 }
