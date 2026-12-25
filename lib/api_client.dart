@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -30,18 +31,27 @@ class PterodactylApiClient {
         'Content-Type': 'application/json',
       };
 
-  Future<http.Response> _request(String method, String path, {Object? body}) async {
-    final request = http.Request(method, _uri(path))
+  Future<http.Response> _request(String method, String path, {Object? body, Map<String, String>? query}) async {
+    // A file or folder name can hold a space, '#', '?', '%', '+' or accents.
+    // Uri encodes a query value once; putting the name into the path string
+    // would cut it at its '#' and let a '%' be decoded twice.
+    final request = http.Request(method, _uri(path).replace(queryParameters: query))
       ..headers.addAll(_headers)
       // A redirect can send the bearer key to a panel subdomain. API calls
       // must stay on the exact HTTPS origin the user configured.
       ..followRedirects = false;
-    if (body != null) request.body = jsonEncode(body);
+    if (body is List<int>) {
+      // The file write endpoint takes the file's text itself, not JSON.
+      request.headers['Content-Type'] = 'text/plain; charset=utf-8';
+      request.bodyBytes = body;
+    } else if (body != null) {
+      request.body = jsonEncode(body);
+    }
     return http.Response.fromStream(await _client.send(request));
   }
 
-  Future<T> _get<T>(String path, T Function(Map<String, dynamic>) parse) async {
-    final json = await _send(() => _request('GET', path));
+  Future<T> _get<T>(String path, T Function(Map<String, dynamic>) parse, {Map<String, String>? query}) async {
+    final json = await _send(() => _request('GET', path, query: query));
     try {
       return parse(json as Map<String, dynamic>);
     } on TypeError {
@@ -57,7 +67,9 @@ class PterodactylApiClient {
   Future<dynamic> _post(String path, [Map<String, dynamic>? body]) =>
       _send(() => _request('POST', path, body: body));
 
-  Future<dynamic> _send(Future<http.Response> Function() request) async {
+  /// Sends [request] and turns every failure into an [ApiException] with a
+  /// message that is safe to show. The answer's body is left to the caller.
+  Future<http.Response> _exchange(Future<http.Response> Function() request) async {
     // Flutter on Android doesn't block plain http, so never send the API key over it.
     if (Uri.tryParse(credentials.panelUrl)?.isScheme('https') != true) {
       throw ApiException('Panel URL must start with https://');
@@ -97,6 +109,11 @@ class PterodactylApiClient {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException('Request failed (${response.statusCode})', statusCode: response.statusCode);
     }
+    return response;
+  }
+
+  Future<dynamic> _send(Future<http.Response> Function() request) async {
+    final response = await _exchange(request);
     if (response.bodyBytes.isEmpty) return null;
     try {
       return jsonDecode(response.body);
@@ -134,6 +151,44 @@ class PterodactylApiClient {
 
   Future<WebsocketDetails> getWebsocketDetails(String identifier) =>
       _get('/api/client/servers/$identifier/websocket', WebsocketDetails.fromJson);
+
+  /// Lists one folder of the server. [directory] is a path from the server
+  /// root, like `/plugins`.
+  Future<List<FileEntry>> listDirectory(String identifier, String directory) => _get(
+        '/api/client/servers/$identifier/files/list',
+        (json) => (json['data'] as List).cast<Map<String, dynamic>>().map(FileEntry.fromJson).toList(),
+        query: {'directory': directory},
+      );
+
+  /// The file's exact bytes. The panel answers with the file itself as
+  /// text/plain, not JSON, so this does not go through [_send].
+  Future<Uint8List> readFile(String identifier, String path) async => (await _exchange(
+        () => _request('GET', '/api/client/servers/$identifier/files/contents', query: {'file': path}),
+      ))
+          .bodyBytes;
+
+  /// Overwrites the file with [bytes]. Any 2xx answer counts as saved.
+  Future<void> writeFile(String identifier, String path, List<int> bytes) => _exchange(
+        () => _request('POST', '/api/client/servers/$identifier/files/write', query: {'file': path}, body: bytes),
+      );
+
+  Future<void> createFolder(String identifier, String name, String root) =>
+      _post('/api/client/servers/$identifier/files/create-folder', {'name': name, 'root': root});
+
+  /// Renames [from] to [to], both names inside [root]. The server refuses a
+  /// name that is already taken there (it never replaces), so a failed call
+  /// comes back as an error.
+  Future<void> renameFile(String identifier, String root, String from, String to) => _send(
+        () => _request('PUT', '/api/client/servers/$identifier/files/rename', body: {
+          'root': root,
+          'files': [
+            {'from': from, 'to': to}
+          ],
+        }),
+      );
+
+  Future<void> deleteFile(String identifier, String root, String name) =>
+      _post('/api/client/servers/$identifier/files/delete', {'root': root, 'files': [name]});
 
   void close() => _client.close();
 }

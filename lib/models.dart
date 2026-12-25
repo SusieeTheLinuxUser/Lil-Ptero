@@ -100,6 +100,38 @@ class WebsocketDetails {
   }
 }
 
+/// One entry of a server folder listing. The panel sends names only, never
+/// paths: the folder they are in is the one that was asked for.
+class FileEntry {
+  final String name;
+  final bool isFile;
+  final bool isSymlink;
+  final int sizeBytes;
+  final String mimetype;
+  final DateTime? modifiedAt;
+
+  const FileEntry({
+    required this.name,
+    this.isFile = true,
+    this.isSymlink = false,
+    this.sizeBytes = 0,
+    this.mimetype = 'application/octet-stream',
+    this.modifiedAt,
+  });
+
+  factory FileEntry.fromJson(Map<String, dynamic> json) {
+    final attributes = (json['attributes'] as Map?)?.cast<String, dynamic>() ?? json;
+    return FileEntry(
+      name: attributes['name'] as String,
+      isFile: attributes['is_file'] as bool? ?? true,
+      isSymlink: attributes['is_symlink'] as bool? ?? false,
+      sizeBytes: (attributes['size'] as num?)?.toInt() ?? 0,
+      mimetype: attributes['mimetype'] as String? ?? 'application/octet-stream',
+      modifiedAt: DateTime.tryParse(attributes['modified_at'] as String? ?? ''),
+    );
+  }
+}
+
 /// A parsed frame from the Pterodactyl console websocket (`{event, args}`).
 sealed class ConsoleEvent {
   const ConsoleEvent();
