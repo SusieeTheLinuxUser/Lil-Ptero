@@ -53,6 +53,19 @@ class _FailingSocket extends ConsoleSocket {
   Future<void> connect() async => throw StateError('test-only transport failure');
 }
 
+/// A socket whose connect() fails with a long panel message, so the banner
+/// can grow past its half-tab height cap.
+class _LongErrorSocket extends ConsoleSocket {
+  _LongErrorSocket(super.apiClient, super.serverIdentifier);
+
+  @override
+  Future<void> connect() async => throw ApiException(
+        'The panel refused the console because this account cannot open it. '
+        'The message is long enough to wrap past the banner height cap on a '
+        'short landscape screen with large text, so Reconnect has to stay reachable.',
+      );
+}
+
 /// A socket whose dispose() always fails, to prove teardown errors stay handled.
 class _ThrowingDisposeSocket extends _StubSocket {
   _ThrowingDisposeSocket(super.apiClient, super.serverIdentifier);
@@ -854,6 +867,54 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, 300));
       await tester.pump();
     }
+    expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a tall disconnect banner can be scrolled to Reconnect', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(640, 360);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: _LongErrorSocket.new,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(find.byType(MaterialBanner), findsOneWidget);
+
+    final bannerScroll = find.descendant(
+      of: find.byType(SingleChildScrollView),
+      matching: find.byType(Scrollable),
+    );
+    expect(tester.state<ScrollableState>(bannerScroll).position.maxScrollExtent, greaterThan(0),
+        reason: 'the banner must be taller than its half-tab cap');
+
+    await tester.scrollUntilVisible(find.text('Reconnect'), 40, scrollable: bannerScroll);
+    await tester.pumpAndSettle();
     expect(find.text('Reconnect').hitTestable(), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
