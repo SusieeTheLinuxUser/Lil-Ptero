@@ -39,6 +39,7 @@ The rules of the editor itself (what is editable, how a file is written back exa
 - `readFile` returns the bytes as they came. Deciding whether they are text is the editor's job (`decodeTextFile`), never the client's.
 - `writeFile` sends the bytes with `Content-Type: text/plain; charset=utf-8`, the way the panel's own front-end does. Any 2xx answer counts as saved.
 - The server never replaces a file on rename (Wings uses `RENAME_NOREPLACE`) and answers 400 when the name is taken. A rename whose source is missing answers 204 and does nothing, which is why the Files tab refreshes the listing after every change.
+- On Panel 1.15.3 with Wings 1.13.6, creating an existing folder returned 204 and kept its contents. Reading a file deleted after opening returned 500. The editor stops the save and keeps the draft on any failed read.
 - The panel refuses to read a file above its own edit limit (4 MB by default) with a 400. The app's limit is lower: 1 MB (`maxEditFileBytes`), checked from the listing before downloading and again from the bytes.
 
 ## Panel URLs (`normalizePanelUrl`)

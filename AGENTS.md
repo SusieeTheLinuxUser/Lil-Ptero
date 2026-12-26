@@ -118,7 +118,7 @@ Files ([docs/screens.md](docs/screens.md) and [docs/api-and-console.md](docs/api
 - `_saving` in the editor and `_busy` / `_confirming` in the Files tab are set before the first `await`, so a same-frame double tap sends one request.
 - The Files tab's `PopScope` takes the back button only while the tab is on screen (`FilesTab.tabIndex`), and only below the root.
 - `_generation` in the Files tab drops a listing for a folder the user already left.
-- Rename and new folder refuse a name that is in the listing before any request. The server refuses a taken name with 400: that is an error plus a refreshed list, never a success.
+- Rename and new folder refuse a name that is in the listing before any request. A rename collision returns 400. Creating an existing folder can return 204 and leave it alone.
 
 Android build ([docs/releases.md](docs/releases.md)):
 
@@ -133,6 +133,6 @@ Left out on purpose. Ask the user (or open an issue) and get an OK before starti
 - Backups, schedules, databases, subusers, server creation.
 - More than one panel or account at a time.
 - iOS.
-- In the file manager (v1 is browse, edit text files, new folder, rename and delete, and has not been tried on a real panel yet): upload, download, archives, moving many files, syntax colours, files over 1 MB, files with mixed line breaks.
+- In the file manager (v1 is browse, edit text files, new folder, rename and delete): upload, download, archives, moving many files, syntax colours, files over 1 MB, files with mixed line breaks.
 
 Also the user's call: the official F-Droid submission is closed. Don't reopen it or push to `~/development/fdroiddata` unless asked.

@@ -18,7 +18,7 @@ Files: `lib/screens/`, `lib/widgets/resource_gauge.dart`, `assets/icon/`. The co
 
 ## Files tab
 
-`lib/screens/files_tab.dart`. New, and not tried on a real panel yet.
+`lib/screens/files_tab.dart`. The app’s file API calls, name checks and editor save conflicts were tested headlessly against a local Panel 1.15.3 and Wings 1.13.6. This did not cover a phone.
 
 - The tab is the third one (`FilesTab.tabIndex`). Its `PopScope` takes the back button only while the tab is on screen and below the root: from Overview or Console, back still leaves the server screen.
 - It stays alive across tab switches, so the folder the user opened is still there when they come back.
