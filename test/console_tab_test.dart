@@ -820,7 +820,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Reconnect stays reachable after the banner is swiped away', (tester) async {
+  testWidgets('Reconnect stays reachable after dragging the banner and scrolling the console',
+      (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 640);
     addTearDown(tester.view.resetDevicePixelRatio);
