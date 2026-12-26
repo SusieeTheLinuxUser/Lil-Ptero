@@ -90,6 +90,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('accent choices have Android touch targets and announce selection', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: SettingsScreen(credentials: _credentials)));
+
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    expect(tester.getSemantics(find.text('Green')), containsSemantics(
+      label: 'Green', isButton: true, isSelected: true, hasSelectedState: true, hasTapAction: true,
+    ));
+  });
+
   // Passed unchanged on the first run: the accent swatches merge their text
   // label into the tap node, so this only pins the behaviour.
   testWidgets('every tappable node in settings has a label', (tester) async {

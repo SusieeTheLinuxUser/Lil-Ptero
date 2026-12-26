@@ -19,6 +19,21 @@ void main() {
     expect(bar(tester), 1.0);
   });
 
+  testWidgets('a large CPU reading wraps on a small phone', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 288,
+          child: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: ResourceGauge(label: 'CPU', value: 0.9, valueLabel: '365.2% / 400%'),
+          ),
+        ),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a negative value draws an empty bar', (tester) async {
     // e.g. a negative limit from a broken panel response.
     await pumpGauge(tester, -0.5);
