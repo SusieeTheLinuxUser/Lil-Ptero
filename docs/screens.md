@@ -54,7 +54,9 @@ Needs a real phone and panel: how the keyboard behaves with a long line, and how
 
 The labels on the command field, the send button, the gauges and the settings button are for TalkBack: it reads "CPU 42.0%" instead of a bare number. Covered by `test/semantics_test.dart`.
 
-In the Files tab the Up and New folder buttons, the menu on each row and the editor's Save button have tooltips, and a row is one node: "File server.properties, 1.2 KB, changed 2024-05-01 12:34".
+In the Files tab the Up and New folder buttons, the menu on each row and the editor's Save button have tooltips, and a row is one node: "File server.properties, 1.2 KB, changed 2024-05-01 12:34". The editor field is named "File contents". Overview says "Server status: running" instead of only the chip colour. An error is named as an error, with an icon, so colour is not the only sign.
+
+Small phones, large text and the keyboard are covered by `test/accessibility_layout_test.dart`. Dialogs scroll, and on a short screen with the keyboard open the action buttons scroll with the content. The server tabs scroll sideways when the names no longer fit.
 
 ## Test seams
 

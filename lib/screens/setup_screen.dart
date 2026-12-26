@@ -98,7 +98,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 decoration: const InputDecoration(
                   labelText: 'Panel URL',
                   hintText: 'panel.example.com',
-                  errorMaxLines: 4,
+                  errorMaxLines: 8,
                 ),
                 keyboardType: TextInputType.url,
                 validator: _validateUrl,
@@ -106,7 +106,7 @@ class _SetupScreenState extends State<SetupScreen> {
               const SizedBox(height: 12),
               TextFormField(
                 controller: _keyController,
-                decoration: const InputDecoration(labelText: 'Client API Key', errorMaxLines: 4),
+                decoration: const InputDecoration(labelText: 'Client API Key', errorMaxLines: 8),
                 obscureText: true,
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your API key' : null,
               ),

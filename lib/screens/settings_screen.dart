@@ -189,6 +189,9 @@ class _AccentSwatch extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
+      label: preset.label,
+      excludeSemantics: true,
+      onTap: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -197,6 +200,7 @@ class _AccentSwatch extends StatelessWidget {
           children: [
             SizedBox(
               width: kMinInteractiveDimension,
+              height: kMinInteractiveDimension,
               child: Center(
                 child: CircleAvatar(
                   radius: 20,

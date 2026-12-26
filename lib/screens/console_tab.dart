@@ -285,28 +285,22 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
         ],
       ),
     );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxHeight < (banner == null ? 140 : 240)) {
-          return SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ?banner,
-                SizedBox(height: 120, child: output),
-                commandBar,
-              ],
-            ),
-          );
-        }
-        return Column(
-          children: [
-            ?banner,
-            Expanded(child: output),
-            commandBar,
-          ],
-        );
-      },
+    // The command bar stays put. A tall banner (large text, a long error)
+    // scrolls with the output instead of pushing the field off the screen.
+    return Column(
+      children: [
+        Expanded(
+          child: banner == null
+              ? output
+              : CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(child: banner),
+                    SliverFillRemaining(child: output),
+                  ],
+                ),
+        ),
+        commandBar,
+      ],
     );
   }
 }

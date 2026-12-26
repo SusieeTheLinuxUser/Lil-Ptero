@@ -153,7 +153,7 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
           initialValue: initial,
           autofocus: true,
           autovalidateMode: AutovalidateMode.onUserInteraction,
-          decoration: const InputDecoration(labelText: 'Name', errorMaxLines: 5),
+          decoration: const InputDecoration(labelText: 'Name', errorMaxLines: 8),
           validator: (value) => problemOf((value ?? '').trim()),
           onFieldSubmitted: (value) {
             if (problemOf(value.trim()) == null) closeDialog(context, value.trim());
@@ -277,13 +277,25 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _open(parentPath(_path));
       },
-      child: Column(
-        children: [
-          _pathBar(),
-          Expanded(
-            child: RefreshIndicator(onRefresh: _load, child: _body()),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final body = Column(
+            children: [
+              _pathBar(),
+              Expanded(
+                child: RefreshIndicator(onRefresh: _load, child: _body()),
+              ),
+            ],
+          );
+          // Landscape with the keyboard open can leave the tab shorter than
+          // the path bar. Scroll the whole tab so the bar and list stay reachable.
+          if (constraints.maxHeight < 160) {
+            return SingleChildScrollView(
+              child: SizedBox(height: 160, child: body),
+            );
+          }
+          return body;
+        },
       ),
     );
   }

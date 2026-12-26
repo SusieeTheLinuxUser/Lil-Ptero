@@ -18,7 +18,7 @@ AlertDialog appAlertDialog({
 }) {
   final media = MediaQuery.of(context);
   final availableHeight = media.size.height - media.viewInsets.bottom;
-  if (availableHeight < 240) {
+  if (availableHeight < 400) {
     return AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),

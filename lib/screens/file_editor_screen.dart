@@ -335,7 +335,7 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxHeight < 320) {
+        if (constraints.maxHeight < 480) {
           return SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
