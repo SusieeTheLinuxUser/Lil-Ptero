@@ -29,6 +29,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _disconnecting = true);
     // Stop the background watcher first so it doesn't keep running (and
     // look alive) with no credentials left to poll with.
+    final restoreWatcher = NotificationPrefs.savedEnabled;
     try {
       // Not setEnabled(false): the shutdown path must never restore the old
       // opt-in, or the next launch would start the watcher with no credentials.
@@ -42,8 +43,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await Credentials.clearLogin();
     } catch (_) {
       // The removal failed and the saved login is still intact: unlatch the
-      // shutdown — opt-ins must be accepted again.
+      // shutdown and put the watcher back the way it was.
       NotificationPrefs.newSession();
+      if (restoreWatcher) {
+        try {
+          await NotificationPrefs.setEnabled(true);
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() => _disconnecting = false);
       ScaffoldMessenger.of(context).showSnackBar(

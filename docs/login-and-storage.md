@@ -20,7 +20,7 @@ Covered by `test/secure_storage_options_test.dart`.
 
 ## Android backup
 
-The saved values are encrypted with a Keystore key that never leaves the phone, so a restored copy can't be read. `res/xml/backup_rules.xml` (Android 11 and older) and `res/xml/data_extraction_rules.xml` (12 and newer) leave out the plugin's four files. `allowBackup` stays on. The file names come from version 10 of the plugin: check them again after an upgrade, or if `sharedPreferencesName` is ever set.
+The saved values are encrypted with a Keystore key that never leaves the phone, so a restored copy can't be read. `res/xml/backup_rules.xml` (Android 11 and older) and `res/xml/data_extraction_rules.xml` (12 and newer) leave out the plugin's four files, and also `id.flutter.background_service.xml`: the watcher opt-in lives in secure storage, so restoring the plugin file alone would boot-start a watcher the switch no longer knows about. `allowBackup` stays on. The file names come from version 10 of the plugin: check them again after an upgrade, or if `sharedPreferencesName` is ever set.
 
 `test/credentials_restore_test.dart` covers the recovery with a fake plugin. A real restore still needs a check on a phone.
 
@@ -30,7 +30,7 @@ The saved values are encrypted with a Keystore key that never leaves the phone, 
 - Disconnect calls `Credentials.clearLogin()`. It works only if both keys are gone. If a delete fails it puts back what it removed and throws, so the login stays complete.
 - Never use `reset()` for Disconnect. It would also wipe the accent, update and watcher settings.
 - Setup ignores a second tap while connecting. Settings blocks Back and a second Disconnect tap while the login is being removed.
-- Disconnect turns the watcher off first. How that works: [background-monitor.md](background-monitor.md).
+- Disconnect turns the watcher off first. How that works: [background-monitor.md](background-monitor.md). If removing the login fails, the watcher goes back to the saved choice it had before Disconnect.
 
 ## Settings
 

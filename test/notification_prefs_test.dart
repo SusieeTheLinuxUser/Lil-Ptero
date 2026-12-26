@@ -350,6 +350,13 @@ void main() {
     expect(calls.where((c) => c.startsWith('service.start')), isEmpty);
   });
 
+  test('a saved off choice stops a leftover running watcher', () async {
+    serviceRunning = true;
+    await NotificationPrefs.load();
+    expect(NotificationPrefs.enabled.value, isFalse);
+    expect(calls, contains('service.sendData'), reason: 'stopService is invoked through sendData');
+  });
+
   test('a failed storage write keeps the monitor off, restores the old value and rethrows', () async {
     permission(granted: true);
     failWrites = true;

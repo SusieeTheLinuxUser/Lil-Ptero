@@ -70,7 +70,7 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
   // whether this tab is the one on screen.
   void _onTabChanged() => setState(() {});
 
-  Future<void> _load() async {
+  Future<void> _load({bool announceFailure = true}) async {
     final path = _path;
     final generation = ++_generation;
     final hadList = _entries != null;
@@ -89,7 +89,11 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
       final message = e is ApiException ? fileErrorMessage(e) : 'Something went wrong';
       if (hadList) {
         // Keep the list that is on screen and say what happened instead.
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+        // After a failed change the tab already shows that error, so a
+        // second identical SnackBar would only repeat it.
+        if (announceFailure) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+        }
       } else {
         setState(() => _error = message);
       }
@@ -174,9 +178,12 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
   }
 
   Future<void> _newFolder() async {
-    if (_busy) return;
+    if (_busy || _confirming) return;
     final root = _path;
+    // Set before the dialog: a same-frame second tap must not open another.
+    setState(() => _confirming = true);
     final name = await _askName(title: 'New folder', confirmLabel: 'Create', initial: '', problemOf: _nameProblem);
+    if (mounted) setState(() => _confirming = false);
     if (name == null || !mounted) return;
     await _change(
       () => _api.createFolder(widget.server.identifier, name, root),
@@ -185,14 +192,16 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
   }
 
   Future<void> _rename(FileEntry entry) async {
-    if (_busy) return;
+    if (_busy || _confirming) return;
     final root = _path;
+    setState(() => _confirming = true);
     final name = await _askName(
       title: 'Rename',
       confirmLabel: 'Rename',
       initial: entry.name,
       problemOf: (name) => name == entry.name ? 'Enter a different name.' : _nameProblem(name, except: entry.name),
     );
+    if (mounted) setState(() => _confirming = false);
     if (name == null || name == entry.name || !mounted) return;
     await _change(
       () => _api.renameFile(widget.server.identifier, root, entry.name, name),
@@ -247,10 +256,12 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
     }
     if (!mounted) return;
     setState(() => _busy = false);
-    await _load();
-    if (failure != null && mounted) {
+    // Show the change error first: a dead network would otherwise wait for
+    // another listing timeout before the user hears anything.
+    if (failure != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(failure)));
     }
+    await _load(announceFailure: failure == null);
   }
 
   /// Runs [action] unless the panel would take the entry's name for another
@@ -320,7 +331,7 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
           icon: const Icon(Icons.create_new_folder_outlined),
           tooltip: 'New folder',
           // Without a listing there is no way to see which names are taken.
-          onPressed: _entries == null || _busy ? null : _newFolder,
+          onPressed: _entries == null || _busy || _confirming ? null : _newFolder,
         ),
       ],
     );

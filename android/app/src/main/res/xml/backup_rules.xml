@@ -8,4 +8,7 @@
     <exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml"/>
     <exclude domain="sharedpref" path="FlutterSecureStorageConfiguration.xml"/>
     <exclude domain="sharedpref" path="FlutterSecureStorageConfiguration:FlutterSecureStorage.xml"/>
+    <!-- The watcher opt-in lives in secure storage, which is excluded above.
+         Restoring this plugin file would leave boot-start on with the switch off. -->
+    <exclude domain="sharedpref" path="id.flutter.background_service.xml"/>
 </full-backup-content>

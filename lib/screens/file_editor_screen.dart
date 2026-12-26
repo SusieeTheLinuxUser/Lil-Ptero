@@ -52,6 +52,9 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
   String? _error; // a failed read, or a failed save
   bool _loading = true;
   bool _saving = false; // a save is on its way, or asking to overwrite
+  // Bumped by every load, so a slow older read can't replace text the user
+  // is already editing after a same-frame double tap on Retry.
+  var _loadGeneration = 0;
 
   bool get _dirty => _file != null && _controller.text != _file!.text;
 
@@ -77,6 +80,7 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
   void _onEdited() => setState(() {});
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
@@ -92,7 +96,7 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
     }
     try {
       final bytes = await _api.readFile(widget.server.identifier, widget.path);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final result = decodeTextFile(bytes);
       if (result.file case final file?) _controller.text = file.text;
       setState(() {
@@ -102,7 +106,7 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
       });
     } catch (e) {
       // A failed read leaves nothing to save: _file stays null.
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _error = switch (e) {
           // Links are listed as files, so one that points to a folder gets here.
