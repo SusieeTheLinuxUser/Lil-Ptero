@@ -533,4 +533,31 @@ void main() {
     expect(tester.getSemantics(find.byIcon(Icons.save_outlined)).tooltip, 'Save');
     handle.dispose();
   });
+
+  testWidgets('a save error keeps editor focus when the screen height crosses 480', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final panel = _Panel()..reads.addAll(['motd=A\n', 'motd=A\n']);
+    panel.onWrite = (_) async => http.Response('', 500);
+    await pumpEditor(tester, panel);
+
+    await type(tester, 'motd=B\n');
+    await tester.pump();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not save.'), findsOneWidget);
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    final focus = tester.state<EditableTextState>(find.byType(EditableText)).widget.focusNode;
+    expect(focus.hasFocus, isTrue);
+
+    tester.view.physicalSize = const Size(360, 400);
+    await tester.pump();
+    expect(tester.state<EditableTextState>(find.byType(EditableText)).widget.focusNode.hasFocus, isTrue);
+    expect(field(tester).controller!.text, 'motd=B\n');
+  });
 }

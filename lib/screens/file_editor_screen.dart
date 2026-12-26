@@ -48,6 +48,9 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
   // created here may be closed in dispose.
   late final bool _ownApiClient;
   final _controller = TextEditingController();
+  // Same element in both save-error layouts, so a height change does not
+  // drop focus and close the keyboard.
+  final _editorKey = GlobalKey();
   TextFile? _file; // as read, or as last saved. Null until a full read arrived.
   TextFileProblem? _problem; // set when the file can't be edited
   String? _error; // a failed read, or a failed save
@@ -311,6 +314,7 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
       );
     }
     final editor = Semantics(
+      key: _editorKey,
       label: 'File contents',
       child: TextField(
         controller: _controller,
