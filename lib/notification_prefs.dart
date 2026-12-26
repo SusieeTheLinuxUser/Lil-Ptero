@@ -48,6 +48,10 @@ class NotificationPrefs {
   /// (both make [setEnabled] return false).
   static bool get shutdownInProgress => _shutdown;
 
+  /// The persisted opt-in, which can stay true after a failed startup start
+  /// even while [enabled] is false.
+  static bool get savedEnabled => _savedEnabled;
+
   /// Test hook: clears the serialization queue and the shutdown flag. Each
   /// test runs in its own zone and a future left over from a finished test
   /// would never complete, so the queue is reset to null (not to a future).
@@ -108,6 +112,11 @@ class NotificationPrefs {
       }
     } else {
       enabled.value = false;
+      // A restore or a lost stop can leave the service running while the
+      // saved choice is off. Opening the app must clear that leftover.
+      try {
+        await BackgroundMonitor.stop();
+      } catch (_) {}
     }
   }
 

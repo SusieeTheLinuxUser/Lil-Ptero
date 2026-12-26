@@ -38,7 +38,8 @@ Keep the "Last checked" time in the notification. It is the only cheap sign that
 - The switch goes on only after `BackgroundMonitor.start()` worked. If it fails at startup, the switch shows off, but the saved choice stays for the next launch.
 - `start()` treats `false` from the plugin as a failure. `stop()` only sends the request; nothing confirms that the service stopped.
 - All changes go through one queue (`_pending`), so a failed earlier change can't undo a later one.
-- Disconnect uses `disableForDisconnect()`, not `setEnabled(false)`: it must never bring back the old "on", or the next launch would start the watcher with no login. After it, turning on is refused (`_shutdown`) until a new session starts through `load()` or `newSession()`. Settings reads `shutdownInProgress` so it doesn't show the permission hint then. If Disconnect is aborted, `newSession()` lifts the block.
+- Disconnect uses `disableForDisconnect()`, not `setEnabled(false)`: it must never bring back the old "on", or the next launch would start the watcher with no login. After it, turning on is refused (`_shutdown`) until a new session starts through `load()` or `newSession()`. Settings reads `shutdownInProgress` so it doesn't show the permission hint then. If Disconnect is aborted, `newSession()` lifts the block and Settings turns the watcher back on when the saved choice was on.
+- When `load()` finds the saved choice off, it still calls `BackgroundMonitor.stop()`, so a leftover service from a restore or a lost stop does not keep running behind an off switch.
 
 Tests: `test/background_monitor_test.dart`, `test/notification_prefs_test.dart`.
 

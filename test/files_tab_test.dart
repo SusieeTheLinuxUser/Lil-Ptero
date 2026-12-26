@@ -528,6 +528,38 @@ void main() {
     });
   }
 
+  testWidgets('a double tap on New folder opens one dialog', (tester) async {
+    await pumpServer(tester, onRequest: panel);
+    await openFilesTab(tester);
+
+    final onPressed = tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.create_new_folder_outlined)).onPressed!;
+    onPressed();
+    onPressed();
+    await tester.pumpAndSettle();
+
+    expect(find.text('New folder'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+  });
+
+  testWidgets('a failed delete says so without waiting for the listing, and only once', (tester) async {
+    var listings = 0;
+    await pumpServer(tester, onRequest: (request) async {
+      if (request.url.path.endsWith('/files/list')) {
+        listings++;
+        if (listings > 1) throw http.ClientException('connection refused', request.url);
+      }
+      if (request.method != 'GET') throw http.ClientException('connection refused', request.url);
+      return panel(request);
+    });
+    await openFilesTab(tester);
+    await openActions(tester, 'server.properties');
+    await choose(tester, 'Delete');
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not reach panel. Check your connection and try again.'), findsOneWidget);
+  });
+
   testWidgets('a double tap on Delete sends one delete and leaves the screen alone', (tester) async {
     final gate = Completer<http.Response>();
     onChange = (request) async => gate.future;

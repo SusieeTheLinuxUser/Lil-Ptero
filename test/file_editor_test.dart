@@ -525,6 +525,48 @@ void main() {
     expect(find.text('Saved'), findsOneWidget);
   });
 
+  testWidgets('a double tap on Retry does not let a slower read wipe typed text', (tester) async {
+    var reads = 0;
+    final firstRetry = Completer<http.Response>();
+    final secondRetry = Completer<http.Response>();
+    final api = PterodactylApiClient(credentials, client: MockClient((request) async {
+      if (!request.url.path.endsWith('/files/contents')) return http.Response('', 404);
+      reads++;
+      if (reads == 1) return http.Response('', 500);
+      if (reads == 2) return firstRetry.future;
+      return secondRetry.future;
+    }));
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(
+      home: FileEditorScreen(
+        credentials: credentials,
+        server: server,
+        path: '/server.properties',
+        apiClient: api,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsOneWidget);
+
+    final retry = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Retry')).onPressed!;
+    retry();
+    retry();
+    await tester.pump();
+
+    // The later Retry is the one that counts. An older answer arriving after
+    // it must not replace the text the newer read already put on screen.
+    secondRetry.complete(http.Response.bytes(utf8.encode('motd=B\n'), 200, headers: {'content-type': 'text/plain'}));
+    await tester.pumpAndSettle();
+    expect(field(tester).controller!.text, 'motd=B\n');
+
+    firstRetry.complete(http.Response.bytes(utf8.encode('motd=A\n'), 200, headers: {'content-type': 'text/plain'}));
+    await tester.pumpAndSettle();
+    expect(field(tester).controller!.text, 'motd=B\n');
+    await type(tester, 'motd=C\n');
+    await tester.pump();
+    expect(field(tester).controller!.text, 'motd=C\n');
+  });
+
   testWidgets('the Save button tells a screen reader what it does', (tester) async {
     final handle = tester.ensureSemantics();
     final panel = _Panel()..reads.add('motd=A\n');
