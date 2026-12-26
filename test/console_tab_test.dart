@@ -806,4 +806,55 @@ void main() {
     expect(bottom(), maxExtent(), reason: 'after reconnect the console still follows new output');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('Reconnect stays reachable after the banner is swiped away', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    for (var i = 0; i < 200; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.pump();
+    await tester.pump();
+    socket.emit(const SocketClosed());
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+
+    await tester.drag(find.byType(MaterialBanner), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 8; i++) {
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pump();
+    }
+    expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

@@ -298,19 +298,24 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
         ],
       ),
     );
-    // The command bar stays put. A tall banner (large text, a long error)
-    // scrolls with the output instead of pushing the field off the screen.
+    // The command bar stays put. A tall banner scrolls in its own area, at
+    // most half the tab, so Reconnect cannot be swiped away for good. The
+    // output list stays below it and keeps its own scroll.
     return Column(
       children: [
         Expanded(
-          child: banner == null
-              ? output
-              : CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(child: banner),
-                    SliverFillRemaining(child: output),
-                  ],
-                ),
+          child: LayoutBuilder(
+            builder: (context, constraints) => Column(
+              children: [
+                if (banner != null)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: constraints.maxHeight / 2),
+                    child: SingleChildScrollView(child: banner),
+                  ),
+                Expanded(child: output),
+              ],
+            ),
+          ),
         ),
         commandBar,
       ],
