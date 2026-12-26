@@ -63,6 +63,8 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
   bool _awaitingReplay = false;
   final _commandController = TextEditingController();
   final _scrollController = ScrollController();
+  // Same list when the banner appears, so the view stays on the newest line.
+  final _listKey = GlobalKey();
   bool _connecting = false;
   bool _connected = false;
   String? _error;
@@ -114,6 +116,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
       _subscription = null;
       _socket = null;
       if (!mounted) return;
+      final follow = _followingOutput();
       setState(() {
         _connecting = false;
         // Show the panel's own reason when there is one (revoked key, rate
@@ -121,6 +124,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
         // never carry credentials or URLs. Anything else stays generic.
         _error = e is ApiException ? e.message : 'Could not connect to console';
       });
+      if (follow) _scrollToBottom();
     }
   }
 
@@ -129,6 +133,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
     switch (event) {
       case AuthSuccess(:final firstAuth):
         _retryCountdown?.cancel();
+        final follow = _followingOutput();
         setState(() {
           // Keep the old lines if the socket drops before the replay arrives.
           if (firstAuth) _awaitingReplay = true;
@@ -136,6 +141,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
           _connected = true;
           _retryIn = null;
         });
+        if (follow) _scrollToBottom();
       case TokenExpiring():
         // A routine in-place token refresh is not a reconnect: keep the
         // console and the command field as they are. The socket refuses
@@ -164,11 +170,13 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
         if (atBottom) _scrollToBottom();
       case SocketClosed():
         _retryCountdown?.cancel();
+        final follow = _followingOutput();
         setState(() {
           _connecting = false;
           _connected = false;
           _retryIn = null;
         });
+        if (follow) _scrollToBottom();
       case Reconnecting(:final delay):
         setState(() => _retryIn = delay);
         _startCountdown();
@@ -192,6 +200,10 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
       if (left <= Duration.zero) timer.cancel();
     });
   }
+
+  bool _followingOutput() =>
+      !_scrollController.hasClients ||
+      _scrollController.position.maxScrollExtent - _scrollController.position.pixels < 40;
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -251,6 +263,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
             width: double.infinity,
             padding: const EdgeInsets.all(8),
             child: ListView.builder(
+              key: _listKey,
               controller: _scrollController,
               itemCount: _lines.length,
               itemBuilder: (context, index) => Text(

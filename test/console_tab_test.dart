@@ -752,4 +752,58 @@ void main() {
     expect(tester.takeException(), isNull,
         reason: 'a rejected teardown future must not escape as an unhandled async error');
   });
+
+  testWidgets('a dropped connection keeps the console at the newest line', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    for (var i = 0; i < 200; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.pump();
+    await tester.pump();
+
+    double bottom() => tester.widget<ListView>(find.byType(ListView)).controller!.position.pixels;
+    double maxExtent() =>
+        tester.widget<ListView>(find.byType(ListView)).controller!.position.maxScrollExtent;
+    expect(bottom(), maxExtent());
+
+    socket.emit(const SocketClosed());
+    socket.emit(const Reconnecting(Duration(seconds: 4)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(MaterialBanner), findsOneWidget);
+    expect(bottom(), maxExtent(), reason: 'the banner must not jump the list to the oldest line');
+
+    socket.emit(const AuthSuccess());
+    await tester.pump();
+    await tester.pump();
+    socket.emit(const ConsoleOutput('live line'));
+    await tester.pump();
+    await tester.pump();
+    expect(bottom(), maxExtent(), reason: 'after reconnect the console still follows new output');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

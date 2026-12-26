@@ -648,4 +648,37 @@ void main() {
     expect(tester.getSemantics(find.byIcon(Icons.more_vert).first).tooltip, 'Actions for Plugins');
     handle.dispose();
   });
+
+  testWidgets('opening the keyboard in landscape keeps the file list where it was', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(640, 360);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+
+    final many = listing([
+      for (var i = 0; i < 40; i++) entry('file$i.txt', size: 10),
+    ]);
+    await pumpServer(tester, onRequest: (request) async {
+      if (request.url.path.endsWith('/resources')) return http.Response(resourcesBody(), 200);
+      return http.Response(many, 200);
+    });
+    await openFilesTab(tester);
+
+    final list = find.descendant(of: find.byType(FilesTab), matching: find.byType(Scrollable)).last;
+    await tester.drag(list, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    final scrolled = tester.state<ScrollableState>(list).position.pixels;
+    expect(scrolled, greaterThan(0));
+
+    await tester.tap(find.byTooltip('New folder'));
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Cancel')));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+
+    expect(tester.state<ScrollableState>(list).position.pixels, scrolled);
+  });
 }

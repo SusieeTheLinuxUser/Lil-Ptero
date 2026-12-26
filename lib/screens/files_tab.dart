@@ -287,14 +287,15 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
               ),
             ],
           );
-          // Landscape with the keyboard open can leave the tab shorter than
-          // the path bar. Scroll the whole tab so the bar and list stay reachable.
-          if (constraints.maxHeight < 160) {
-            return SingleChildScrollView(
-              child: SizedBox(height: 160, child: body),
-            );
-          }
-          return body;
+          // Same tree at every height, so opening the keyboard does not
+          // rebuild the list and jump it back to the top. A short landscape
+          // height still scrolls the whole tab so the path bar stays reachable.
+          return SingleChildScrollView(
+            child: SizedBox(
+              height: constraints.maxHeight < 160 ? 160 : constraints.maxHeight,
+              child: body,
+            ),
+          );
         },
       ),
     );

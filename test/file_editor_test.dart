@@ -560,4 +560,30 @@ void main() {
     expect(tester.state<EditableTextState>(find.byType(EditableText)).widget.focusNode.hasFocus, isTrue);
     expect(field(tester).controller!.text, 'motd=B\n');
   });
+
+  testWidgets('a failed save keeps editor focus when the keyboard opens', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+
+    final panel = _Panel()..reads.addAll(['motd=A\n', 'motd=A\n']);
+    panel.onWrite = (_) async => http.Response('', 500);
+    await pumpEditor(tester, panel);
+
+    await type(tester, 'motd=B\n');
+    await tester.pump();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not save.'), findsOneWidget);
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(tester.state<EditableTextState>(find.byType(EditableText)).widget.focusNode.hasFocus, isTrue);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pump();
+    expect(tester.state<EditableTextState>(find.byType(EditableText)).widget.focusNode.hasFocus, isTrue);
+  });
 }
