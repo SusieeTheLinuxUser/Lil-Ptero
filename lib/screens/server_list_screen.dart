@@ -104,9 +104,25 @@ class _ServerListScreenState extends State<ServerListScreen> {
               // which would make pull to refresh — and the retry — dead.
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 children: [
                   const SizedBox(height: 80),
-                  Center(child: Text(message)),
+                  MergeSemantics(
+                    child: Column(
+                      children: [
+                        Semantics(
+                          label: 'Error',
+                          child: Icon(
+                            Icons.error_outline,
+                            size: 40,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(message, textAlign: TextAlign.center),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   Center(
                     child: TextButton(

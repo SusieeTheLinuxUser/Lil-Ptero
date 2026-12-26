@@ -227,11 +227,14 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
   @override
   Widget build(BuildContext context) {
     super.build(context); // required by AutomaticKeepAliveClientMixin
-    return Column(
-      children: [
-        // _socket == null before the first attempt (tab swiped into view, not yet settled): no banner yet.
-        if (_error != null || _retryIn != null || (_socket != null && !_connected && !_connecting))
-          MaterialBanner(
+    // _socket == null before the first attempt (tab swiped into view, not yet settled): no banner yet.
+    final showBanner = _error != null || _retryIn != null || (_socket != null && !_connected && !_connecting);
+    final banner = showBanner
+        ? MaterialBanner(
+            leading: Icon(
+              _error != null ? Icons.error_outline : Icons.wifi_off,
+              color: _error != null ? Theme.of(context).colorScheme.error : null,
+            ),
             content: Text(_error ??
                 (_retryIn != null
                     ? 'Connection lost. Reconnecting in ${_retryIn!.inSeconds}s…'
@@ -239,51 +242,71 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
             actions: [
               TextButton(onPressed: _reconnect, child: Text(_retryIn != null ? 'Reconnect now' : 'Reconnect')),
             ],
-          ),
-        Expanded(
-          child: _connecting && _lines.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : Container(
-                  color: Colors.black,
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(8),
-                  child: ListView.builder(
-                    controller: _scrollController,
-                    itemCount: _lines.length,
-                    itemBuilder: (context, index) => Text(
-                      _lines[index],
-                      style: const TextStyle(color: Colors.greenAccent, fontFamily: 'monospace', fontSize: 12),
-                    ),
-                  ),
-                ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: [
-              Expanded(
-                // labelText would float a visual label; this gives TalkBack a
-                // name without changing the look. The hint stays for sighted
-                // users.
-                child: Semantics(
-                  label: 'Console command',
-                  child: TextField(
-                    controller: _commandController,
-                    decoration: const InputDecoration(hintText: 'Enter command', border: OutlineInputBorder()),
-                    enabled: _connected,
-                    onSubmitted: (_) => _send(),
-                  ),
-                ),
+          )
+        : null;
+    final output = _connecting && _lines.isEmpty
+        ? const Center(child: CircularProgressIndicator())
+        : Container(
+            color: Colors.black,
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            child: ListView.builder(
+              controller: _scrollController,
+              itemCount: _lines.length,
+              itemBuilder: (context, index) => Text(
+                _lines[index],
+                style: const TextStyle(color: Colors.greenAccent, fontFamily: 'monospace', fontSize: 12),
               ),
-              IconButton(
-                icon: const Icon(Icons.send),
-                tooltip: 'Send command',
-                onPressed: _connected ? _send : null,
+            ),
+          );
+    final commandBar = Padding(
+      padding: const EdgeInsets.all(8),
+      child: Row(
+        children: [
+          Expanded(
+            // labelText would float a visual label; this gives TalkBack a
+            // name without changing the look. The hint stays for sighted
+            // users.
+            child: Semantics(
+              label: 'Console command',
+              child: TextField(
+                controller: _commandController,
+                decoration: const InputDecoration(hintText: 'Enter command', border: OutlineInputBorder()),
+                enabled: _connected,
+                onSubmitted: (_) => _send(),
               ),
-            ],
+            ),
           ),
-        ),
-      ],
+          IconButton(
+            icon: const Icon(Icons.send),
+            tooltip: 'Send command',
+            onPressed: _connected ? _send : null,
+          ),
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < (banner == null ? 140 : 240)) {
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ?banner,
+                SizedBox(height: 120, child: output),
+                commandBar,
+              ],
+            ),
+          );
+        }
+        return Column(
+          children: [
+            ?banner,
+            Expanded(child: output),
+            commandBar,
+          ],
+        );
+      },
     );
   }
 }

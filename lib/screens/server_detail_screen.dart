@@ -43,6 +43,8 @@ class _ServerDetailScreenState extends State<ServerDetailScreen> with SingleTick
         title: Text(widget.server.name),
         bottom: TabBar(
           controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.center,
           tabs: const [Tab(text: 'Overview'), Tab(text: 'Console'), Tab(text: 'Files')],
         ),
       ),

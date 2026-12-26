@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -194,7 +195,8 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
   Future<bool> _askOverwrite() async {
     final choice = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => appAlertDialog(
+        context: context,
         title: const Text('File changed on the server'),
         content: Text(
             '${baseName(widget.path)} is not the same as when you opened it. Overwrite it with what is on screen?'),
@@ -214,7 +216,8 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
   Future<void> _confirmLeave() async {
     final discard = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => appAlertDialog(
+        context: context,
         title: const Text('Discard changes?'),
         content: Text('You changed ${baseName(widget.path)} and didn\'t save it.'),
         actions: [
@@ -283,55 +286,107 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
     if (file == null) {
       // The read failed. Nothing is on screen that could be saved.
       return ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
           const SizedBox(height: 80),
-          Center(child: Text(_error ?? 'Something went wrong', textAlign: TextAlign.center)),
+          MergeSemantics(
+            child: Column(
+              children: [
+                Semantics(
+                  label: 'Error',
+                  child: Icon(
+                    Icons.error_outline,
+                    size: 40,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(_error ?? 'Something went wrong', textAlign: TextAlign.center),
+              ],
+            ),
+          ),
           const SizedBox(height: 16),
           Center(child: TextButton(onPressed: _load, child: const Text('Retry'))),
         ],
       );
     }
-    return Column(
-      children: [
-        if (_error != null) _saveFailed(_error!),
-        Expanded(
-          child: TextField(
-            controller: _controller,
-            maxLines: null,
-            expands: true,
-            textAlignVertical: TextAlignVertical.top,
-            keyboardType: TextInputType.multiline,
-            // Config files hold passwords, and a corrected word breaks them.
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-            decoration: const InputDecoration(border: InputBorder.none, contentPadding: EdgeInsets.all(12)),
-          ),
-        ),
-      ],
+    final editor = Semantics(
+      label: 'File contents',
+      child: TextField(
+        controller: _controller,
+        maxLines: null,
+        expands: true,
+        textAlignVertical: TextAlignVertical.top,
+        keyboardType: TextInputType.multiline,
+        // Config files hold passwords, and a corrected word breaks them.
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+        decoration: const InputDecoration(border: InputBorder.none, contentPadding: EdgeInsets.all(12)),
+      ),
+    );
+    if (_error == null) {
+      return Column(
+        children: [
+          Expanded(child: editor),
+        ],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < 320) {
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _saveFailed(_error!),
+                SizedBox(height: math.max(120.0, constraints.maxHeight - 80), child: editor),
+              ],
+            ),
+          );
+        }
+        return Column(
+          children: [
+            _saveFailed(_error!),
+            Expanded(child: editor),
+          ],
+        );
+      },
     );
   }
 
-  Widget _saveFailed(String message) => Semantics(
-        liveRegion: true,
-        container: true,
-        child: Material(
-          color: Theme.of(context).colorScheme.errorContainer,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Could not save. $message',
-                    style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
-                  ),
+  Widget _saveFailed(String message) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Material(
+        color: scheme.errorContainer,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+          child: Row(
+            children: [
+              Semantics(
+                label: 'Error',
+                child: Icon(Icons.error_outline, color: scheme.onErrorContainer, size: 20),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Could not save. $message',
+                  style: TextStyle(color: scheme.onErrorContainer),
                 ),
-                TextButton(onPressed: _saving ? null : _save, child: const Text('Retry')),
-              ],
-            ),
+              ),
+              TextButton(
+                onPressed: _saving ? null : _save,
+                style: TextButton.styleFrom(foregroundColor: scheme.onErrorContainer),
+                child: const Text('Retry'),
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
 }

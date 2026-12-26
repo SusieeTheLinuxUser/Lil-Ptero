@@ -6,6 +6,8 @@ import '../api_client.dart';
 import '../credentials.dart';
 import '../format.dart';
 import '../models.dart';
+import '../widgets/dialogs.dart';
+import '../widgets/error_notice.dart';
 import '../widgets/resource_gauge.dart';
 
 class OverviewTab extends StatefulWidget {
@@ -87,12 +89,13 @@ class _OverviewTabState extends State<OverviewTab> {
       setState(() => _confirming = true);
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => appAlertDialog(
+          context: context,
           title: Text('${_label(signal)} server?'),
           content: Text('Are you sure you want to $signal this server?'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(_label(signal))),
+            TextButton(onPressed: () => closeDialog(context, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => closeDialog(context, true), child: Text(_label(signal))),
           ],
         ),
       );
@@ -124,7 +127,7 @@ class _OverviewTabState extends State<OverviewTab> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
-            child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            child: ErrorNotice(_error!),
           ),
         // No spinner next to an error: a server the panel refuses (e.g.
         // suspended) would otherwise spin forever under the error text and
@@ -132,7 +135,11 @@ class _OverviewTabState extends State<OverviewTab> {
         if (resources == null && _error == null)
           const Center(child: CircularProgressIndicator())
         else if (resources != null) ...[
-          Chip(label: Text(resources.currentState.name.toUpperCase())),
+          Semantics(
+            label: 'Server status: ${resources.currentState.name}',
+            excludeSemantics: true,
+            child: Chip(label: Text(resources.currentState.name.toUpperCase())),
+          ),
           const SizedBox(height: 16),
           ResourceGauge(
             label: 'CPU',
@@ -158,6 +165,7 @@ class _OverviewTabState extends State<OverviewTab> {
           const SizedBox(height: 24),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton(onPressed: _busy ? null : () => _power('start'), child: const Text('Start')),
               OutlinedButton(onPressed: _busy ? null : () => _power('restart'), child: const Text('Restart')),

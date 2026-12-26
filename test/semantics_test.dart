@@ -94,7 +94,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen(credentials: _credentials)));
 
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-    expect(tester.getSemantics(find.text('Green')), containsSemantics(
+    expect(tester.getSemantics(find.text('Green')), isSemantics(
       label: 'Green', isButton: true, isSelected: true, hasSelectedState: true, hasTapAction: true,
     ));
   });
