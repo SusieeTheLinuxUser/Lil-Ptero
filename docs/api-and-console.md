@@ -39,6 +39,7 @@ The rules of the editor itself (what is editable, how a file is written back exa
 - `readFile` returns the bytes as they came. Deciding whether they are text is the editor's job (`decodeTextFile`), never the client's.
 - `writeFile` sends the bytes with `Content-Type: text/plain; charset=utf-8`, the way the panel's own front-end does. Any 2xx answer counts as saved.
 - The server never replaces a file on rename (Wings uses `RENAME_NOREPLACE`) and answers 400 when the name is taken. A rename whose source is missing answers 204 and does nothing, which is why the Files tab refreshes the listing after every change.
+- On Panel 1.15.3 with Wings 1.13.6, creating an existing folder returned 204 and kept its contents. Reading a file deleted after opening returned 500. The editor stops the save and keeps the draft on any failed read.
 - The panel refuses to read a file above its own edit limit (4 MB by default) with a 400. The app's limit is lower: 1 MB (`maxEditFileBytes`), checked from the listing before downloading and again from the bytes.
 
 ## Panel URLs (`normalizePanelUrl`)
@@ -88,6 +89,6 @@ In `console_tab.dart`:
 
 For files: `test/files_api_test.dart` (the calls, against a `MockClient`), `test/files_test.dart` (the pure rules in `lib/files.dart`), `test/files_tab_test.dart` and `test/file_editor_test.dart` (the tab and the editor against a fake panel). The editor's Save button spins while a save is on its way, so those tests pump past it with fixed steps instead of `pumpAndSettle`.
 
-Needs a real phone and panel: everything about files. The feature is new and was only ever run against fakes.
+A separate headless check ran the Files API calls, name checks and editor save conflicts against a local Panel 1.15.3 and Wings 1.13.6. The Files tab and editor still need testing on a phone.
 
 Needs a real phone and panel: token renewal, losing the network, switching from Wi-Fi to mobile data, and leaving the app while it connects.

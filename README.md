@@ -14,7 +14,7 @@ Connect with your panel URL and a personal Client API key (generated in your Pte
 - Pull to refresh the server list; a failed load gets a Retry button
 - Get a notification when a server stops or crashes, even with the app closed (opt-in, in Settings)
 - Get a banner when a newer version is out — checked about once a day (opt-out in Settings)
-- Browse the server's files in a **Files** tab, edit text files (properties, YAML, JSON, logs up to 1 MB), and create a folder, rename or delete an entry. **This is new and has not been tested on a real panel yet**: if something looks wrong, please [open an issue](https://github.com/SusieeTheLinuxUser/Lil-Ptero/issues).
+- Browse the server's files in a **Files** tab, edit text files (properties, YAML, JSON, logs up to 1 MB), and create a folder, rename or delete an entry. If something looks wrong, please [open an issue](https://github.com/SusieeTheLinuxUser/Lil-Ptero/issues).
 
 No account with us, no backend of ours in the middle — the app talks directly to your panel's API.
 
@@ -26,7 +26,7 @@ Android will still stop the watcher to save power unless you allow it to run in 
 
 ## Status
 
-v0.1.4 shipped: server list, resource stats, power controls, live console, dark theme with accent presets, per-ABI Android APKs, background server-status notifications (v0.1.3+), and the check-for-updates banner. In `dev` since v0.1.4, next release: pull-to-refresh with a Retry button, a console that reconnects on its own, screen-reader labels, and a first file manager (browse folders, edit text files, new folder, rename, delete — new, not tested on a real panel yet). Android only for now.
+v0.1.4 shipped: server list, resource stats, power controls, live console, dark theme with accent presets, per-ABI Android APKs, background server-status notifications (v0.1.3+), and the check-for-updates banner. In `dev` since v0.1.4, next release: pull-to-refresh with a Retry button, a console that reconnects on its own, screen-reader labels, and a first file manager (browse folders, edit text files, new folder, rename, delete). Android only for now.
 
 ## Getting started (development)
 
