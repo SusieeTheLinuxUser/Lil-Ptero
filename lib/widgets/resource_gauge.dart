@@ -18,10 +18,11 @@ class ResourceGauge extends StatelessWidget {
         label: '$label $valueLabel',
         child: ExcludeSemantics(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 8,
                 children: [Text(label), Text(valueLabel)],
               ),
               const SizedBox(height: 4),

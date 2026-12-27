@@ -149,14 +149,15 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
     final field = GlobalKey<FormFieldState<String>>();
     return showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => appAlertDialog(
+        context: context,
         title: Text(title),
         content: TextFormField(
           key: field,
           initialValue: initial,
           autofocus: true,
           autovalidateMode: AutovalidateMode.onUserInteraction,
-          decoration: const InputDecoration(labelText: 'Name'),
+          decoration: const InputDecoration(labelText: 'Name', errorMaxLines: 8),
           validator: (value) => problemOf((value ?? '').trim()),
           onFieldSubmitted: (value) {
             if (problemOf(value.trim()) == null) closeDialog(context, value.trim());
@@ -217,7 +218,8 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
     setState(() => _confirming = true);
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => appAlertDialog(
+        context: context,
         // Always asks, and always names what will go.
         title: Text(entry.isFile ? 'Delete ${entry.name}?' : 'Delete the folder ${entry.name} and everything in it?'),
         content: const Text('This can\'t be undone.'),
@@ -286,13 +288,26 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _open(parentPath(_path));
       },
-      child: Column(
-        children: [
-          _pathBar(),
-          Expanded(
-            child: RefreshIndicator(onRefresh: _load, child: _body()),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final body = Column(
+            children: [
+              _pathBar(),
+              Expanded(
+                child: RefreshIndicator(onRefresh: _load, child: _body()),
+              ),
+            ],
+          );
+          // Same tree at every height, so opening the keyboard does not
+          // rebuild the list and jump it back to the top. A short landscape
+          // height still scrolls the whole tab so the path bar stays reachable.
+          return SingleChildScrollView(
+            child: SizedBox(
+              height: constraints.maxHeight < 160 ? 160 : constraints.maxHeight,
+              child: body,
+            ),
+          );
+        },
       ),
     );
   }
@@ -337,11 +352,15 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
     );
   }
 
-  Widget _pathLink(String label, String path) => TextButton(
-        // The folder the user is already in is no link.
-        onPressed: path == _path ? null : () => _open(path),
-        child: Text(label),
-      );
+  Widget _pathLink(String label, String path) => path == _path
+      ? Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+        )
+      : TextButton(
+          onPressed: () => _open(path),
+          child: Text(label),
+        );
 
   Widget _body() {
     final entries = _entries;
@@ -351,9 +370,25 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
     if (error != null) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
           const SizedBox(height: 80),
-          Center(child: Text(error, textAlign: TextAlign.center)),
+          MergeSemantics(
+            child: Column(
+              children: [
+                Semantics(
+                  label: 'Error',
+                  child: Icon(
+                    Icons.error_outline,
+                    size: 40,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(error, textAlign: TextAlign.center),
+              ],
+            ),
+          ),
           const SizedBox(height: 16),
           Center(child: TextButton(onPressed: _load, child: const Text('Retry'))),
         ],
@@ -393,16 +428,12 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
       title: Semantics(
         label: '$kind ${entry.name}',
         excludeSemantics: true,
-        child: Text(entry.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        child: Text(entry.name),
       ),
       subtitle: Semantics(
         label: changed.isEmpty ? size : '$size, changed $changed',
         excludeSemantics: true,
-        child: Text(
-          changed.isEmpty ? size : '$size · $changed',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        child: Text(changed.isEmpty ? size : '$size · $changed'),
       ),
       onTap: () => _ifReachable(
           entry, () => entry.isFile ? _openFile(entry) : _open(joinPath(_path, entry.name))),

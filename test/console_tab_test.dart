@@ -53,6 +53,19 @@ class _FailingSocket extends ConsoleSocket {
   Future<void> connect() async => throw StateError('test-only transport failure');
 }
 
+/// A socket whose connect() fails with a long panel message, so the banner
+/// can grow past its half-tab height cap.
+class _LongErrorSocket extends ConsoleSocket {
+  _LongErrorSocket(super.apiClient, super.serverIdentifier);
+
+  @override
+  Future<void> connect() async => throw ApiException(
+        'The panel refused the console because this account cannot open it. '
+        'The message is long enough to wrap past the banner height cap on a '
+        'short landscape screen with large text, so Reconnect has to stay reachable.',
+      );
+}
+
 /// A socket whose dispose() always fails, to prove teardown errors stay handled.
 class _ThrowingDisposeSocket extends _StubSocket {
   _ThrowingDisposeSocket(super.apiClient, super.serverIdentifier);
@@ -751,5 +764,159 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull,
         reason: 'a rejected teardown future must not escape as an unhandled async error');
+  });
+
+  testWidgets('a dropped connection keeps the console at the newest line', (tester) async {
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    for (var i = 0; i < 200; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.pump();
+    await tester.pump();
+
+    double bottom() => tester.widget<ListView>(find.byType(ListView)).controller!.position.pixels;
+    double maxExtent() =>
+        tester.widget<ListView>(find.byType(ListView)).controller!.position.maxScrollExtent;
+    expect(bottom(), maxExtent());
+
+    socket.emit(const SocketClosed());
+    socket.emit(const Reconnecting(Duration(seconds: 4)));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(MaterialBanner), findsOneWidget);
+    expect(bottom(), maxExtent(), reason: 'the banner must not jump the list to the oldest line');
+
+    socket.emit(const AuthSuccess());
+    await tester.pump();
+    await tester.pump();
+    socket.emit(const ConsoleOutput('live line'));
+    await tester.pump();
+    await tester.pump();
+    expect(bottom(), maxExtent(), reason: 'after reconnect the console still follows new output');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Reconnect stays reachable after dragging the banner and scrolling the console',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    final socket = _StubSocket(api, 'abc');
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (_, _) => socket,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    socket.emit(const AuthSuccess());
+    for (var i = 0; i < 200; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.pump();
+    await tester.pump();
+    socket.emit(const SocketClosed());
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+
+    await tester.drag(find.byType(MaterialBanner), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 8; i++) {
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pump();
+    }
+    expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a tall disconnect banner can be scrolled to Reconnect', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(640, 360);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final api = PterodactylApiClient(
+      const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    addTearDown(api.close);
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),
+              apiClient: api,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: _LongErrorSocket.new,
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(find.byType(MaterialBanner), findsOneWidget);
+
+    final bannerScroll = find.descendant(
+      of: find.byType(SingleChildScrollView),
+      matching: find.byType(Scrollable),
+    );
+    expect(tester.state<ScrollableState>(bannerScroll).position.maxScrollExtent, greaterThan(0),
+        reason: 'the banner must be taller than its half-tab cap');
+
+    await tester.scrollUntilVisible(find.text('Reconnect'), 40, scrollable: bannerScroll);
+    await tester.pumpAndSettle();
+    expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -92,7 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               valueListenable: ThemePrefs.accent,
               builder: (context, selected, _) {
                 return Wrap(
-                  spacing: 16,
+                  spacing: 8,
                   runSpacing: 12,
                   children: [
                     for (final preset in AccentPreset.values)
@@ -192,19 +192,35 @@ class _AccentSwatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: preset.label,
+      excludeSemantics: true,
       onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CircleAvatar(
-            radius: 20,
-            backgroundColor: preset.seed,
-            child: selected ? const Icon(Icons.check, color: Colors.white) : null,
-          ),
-          const SizedBox(height: 4),
-          Text(preset.label, style: Theme.of(context).textTheme.bodySmall),
-        ],
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: kMinInteractiveDimension,
+              height: kMinInteractiveDimension,
+              child: Center(
+                child: CircleAvatar(
+                  radius: 20,
+                  backgroundColor: preset.seed,
+                  child: selected
+                      ? Icon(Icons.check, color: preset.seed.computeLuminance() > 0.18 ? Colors.black : Colors.white)
+                      : null,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(preset.label, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
       ),
     );
   }

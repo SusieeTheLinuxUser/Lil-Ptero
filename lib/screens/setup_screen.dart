@@ -4,6 +4,7 @@ import '../api_client.dart';
 import '../credentials.dart';
 import '../format.dart';
 import '../notification_prefs.dart';
+import '../widgets/error_notice.dart';
 import 'server_list_screen.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -88,23 +89,24 @@ class _SetupScreenState extends State<SetupScreen> {
               if (widget.notice != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
-                  child: Text(
-                    widget.notice!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error),
-                  ),
+                  child: ErrorNotice(widget.notice!),
                 ),
               const Text('Enter your panel URL and a Client API key from your Pterodactyl account settings.'),
               const SizedBox(height: 16),
               TextFormField(
                 controller: _urlController,
-                decoration: const InputDecoration(labelText: 'Panel URL', hintText: 'panel.example.com'),
+                decoration: const InputDecoration(
+                  labelText: 'Panel URL',
+                  hintText: 'panel.example.com',
+                  errorMaxLines: 8,
+                ),
                 keyboardType: TextInputType.url,
                 validator: _validateUrl,
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _keyController,
-                decoration: const InputDecoration(labelText: 'Client API Key'),
+                decoration: const InputDecoration(labelText: 'Client API Key', errorMaxLines: 8),
                 obscureText: true,
                 validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your API key' : null,
               ),
@@ -112,7 +114,7 @@ class _SetupScreenState extends State<SetupScreen> {
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),
-                  child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  child: ErrorNotice(_error!, liveRegion: true),
                 ),
               FilledButton(
                 onPressed: _loading ? null : _connect,

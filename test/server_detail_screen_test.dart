@@ -63,6 +63,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('OFFLINE'), findsOneWidget);
+    final handle = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('Server status: offline'), findsOneWidget);
+    handle.dispose();
   });
 
   testWidgets('a server the panel refuses (e.g. suspended) shows the error instead of hanging',
