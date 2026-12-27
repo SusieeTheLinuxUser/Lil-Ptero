@@ -603,6 +603,34 @@ void main() {
     expect(field(tester).controller!.text, 'motd=B\n');
   });
 
+  testWidgets('Retry stays reachable after typing with the keyboard open', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(640, 360);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+
+    final lines = List.generate(100, (i) => 'line $i').join('\n');
+    final panel = _Panel()..reads.addAll(['$lines\n', '$lines\n']);
+    panel.onWrite = (_) async => http.Response('', 500);
+    await pumpEditor(tester, panel);
+
+    await type(tester, '$lines\nchanged\n');
+    await tester.pump();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not save.'), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    await tester.pump();
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    await type(tester, '$lines\nchanged again\n');
+    await tester.pump();
+
+    expect(find.text('Retry').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('a failed save keeps editor focus when the keyboard opens', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 800);

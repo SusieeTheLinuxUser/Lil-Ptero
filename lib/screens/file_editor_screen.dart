@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -341,22 +340,17 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
         ],
       );
     }
+    // The error stays above the editor. A tall error scrolls in its own
+    // area, at most half the body, so typing with the keyboard open cannot
+    // hide Retry for good. The editor keeps its own scroll below it.
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxHeight < 480) {
-          return SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _saveFailed(_error!),
-                SizedBox(height: math.max(120.0, constraints.maxHeight - 80), child: editor),
-              ],
-            ),
-          );
-        }
         return Column(
           children: [
-            _saveFailed(_error!),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight / 2),
+              child: SingleChildScrollView(child: _saveFailed(_error!)),
+            ),
             Expanded(child: editor),
           ],
         );

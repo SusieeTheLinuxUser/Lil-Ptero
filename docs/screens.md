@@ -44,7 +44,7 @@ Files: `lib/screens/`, `lib/widgets/resource_gauge.dart`, `assets/icon/`. The co
 - A failed read leaves `_file` null: no Save button, and `_save` does nothing.
 - `_loadGeneration` drops a late read, so a same-frame double tap on Retry cannot replace text the user is already editing.
 - Save reads the file again first. If it changed on the server since it was opened (or last saved), it asks before overwriting. If that read fails, nothing is written. If the server already has the new text (an earlier save whose answer was lost), nothing is written either.
-- A failed save keeps the text on screen and shows the reason with a Retry.
+- A failed save keeps the text on screen and shows the reason with a Retry. The error stays above the editor, so typing with the keyboard open cannot hide Retry.
 - Leaving with unsaved changes asks first (`PopScope(canPop: !_dirty && !_saving)`). In the middle of a save, back does nothing until the save is over.
 - After a save the tab refreshes its listing (`onSaved`).
 
