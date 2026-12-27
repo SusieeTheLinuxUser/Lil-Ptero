@@ -35,6 +35,7 @@ class _OverviewTabState extends State<OverviewTab> {
   bool _busy = false;
   bool _confirming = false; // a confirmation dialog is up
   bool _polling = false;
+  Future<void>? _powerInFlight;
 
   @override
   void initState() {
@@ -48,7 +49,16 @@ class _OverviewTabState extends State<OverviewTab> {
   @override
   void dispose() {
     _timer?.cancel();
-    if (_ownApiClient) _api.close();
+    if (_ownApiClient) {
+      // Closing the client force-closes in-flight HTTP. A confirmed Stop
+      // must still reach the panel if the user leaves while it is on its way.
+      final pending = _powerInFlight;
+      if (pending != null) {
+        unawaited(pending.whenComplete(_api.close));
+      } else {
+        _api.close();
+      }
+    }
     super.dispose();
   }
 
@@ -107,14 +117,22 @@ class _OverviewTabState extends State<OverviewTab> {
     // second power request for it.
     if (_busy || !mounted) return;
     setState(() => _busy = true);
+    final future = () async {
+      try {
+        await _api.sendPower(widget.server.identifier, signal);
+        if (mounted) await _poll();
+      } on ApiException catch (e) {
+        // The next successful stats poll must not erase a power failure.
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }();
+    _powerInFlight = future;
     try {
-      await _api.sendPower(widget.server.identifier, signal);
-      if (mounted) await _poll();
-    } on ApiException catch (e) {
-      // The next successful stats poll must not erase a power failure.
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      await future;
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (identical(_powerInFlight, future)) _powerInFlight = null;
     }
   }
 

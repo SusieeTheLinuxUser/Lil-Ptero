@@ -14,6 +14,7 @@ Files: `lib/screens/`, `lib/widgets/resource_gauge.dart`, `assets/icon/`. The co
 - No spinner next to an error. A server the panel refuses (for example a suspended one) would spin forever; the poll below keeps trying anyway.
 - Power errors use a SnackBar, because the next good stats poll clears the error text.
 - `_busy` and `_confirming` stop a fast second tap from sending a power action twice or opening two dialogs.
+- If Overview made its own API client, dispose waits for an in-flight power request before closing it, so leaving the screen cannot abort a confirmed Stop.
 - Polling pauses while the app is in the background.
 
 ## Files tab
@@ -29,8 +30,8 @@ Files: `lib/screens/`, `lib/widgets/resource_gauge.dart`, `assets/icon/`. The co
 - Each row has a menu with Rename and Delete; the path line has the Up button, one link per folder above, and New folder.
 - New folder and rename refuse a name that is already in the listing, or one that is empty, has a slash or control character, or is `.` or `..` (`isValidEntryName`). Names are case-sensitive, as on the server.
 - Delete always asks first and names what will go ("Delete the folder world and everything in it?").
-- After every change the listing is asked for again, so the screen shows what the panel really has. A rename onto a taken name is refused by the server (HTTP 400): the tab shows that as an error, never as a success.
-- `_busy` and `_confirming` are set before the first `await`, so a fast second tap sends one request.
+- After every change the listing is asked for again, so the screen shows what the panel really has. A rename onto a taken name is refused by the server (HTTP 400): the tab shows that as an error, never as a success. A failed change shows its error before that refresh, and the refresh does not repeat the same SnackBar.
+- `_busy` and `_confirming` are set before the first `await`, so a fast second tap sends one request. New folder and Rename use `_confirming` for the name dialog, the same way Delete does.
 
 ## Text editor
 
@@ -41,6 +42,7 @@ Files: `lib/screens/`, `lib/widgets/resource_gauge.dart`, `assets/icon/`. The co
 - The editor works on `\n` text with no byte order mark. On save, `encodeTextFile` puts back the file's own line endings, mark and last line break. An untouched file is written back byte for byte. Text it could not open again (a pasted NUL) is refused before the write.
 - The panel lists every link as a file. The tab shows it as a link; one that points to a folder can't be opened (the panel answers 400) and the editor says so.
 - A failed read leaves `_file` null: no Save button, and `_save` does nothing.
+- `_loadGeneration` drops a late read, so a same-frame double tap on Retry cannot replace text the user is already editing.
 - Save reads the file again first. If it changed on the server since it was opened (or last saved), it asks before overwriting. If that read fails, nothing is written. If the server already has the new text (an earlier save whose answer was lost), nothing is written either.
 - A failed save keeps the text on screen and shows the reason with a Retry.
 - Leaving with unsaved changes asks first (`PopScope(canPop: !_dirty && !_saving)`). In the middle of a save, back does nothing until the save is over.

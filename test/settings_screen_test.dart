@@ -380,6 +380,27 @@ void main() {
     expect(await Credentials.load(), isNotNull);
   });
 
+  testWidgets('a failed disconnect puts the watcher back on if it was on', (tester) async {
+    store['panel_url'] = 'https://panel.example.com';
+    store['api_key'] = 'ptlc_TESTKEY0000';
+    store['notifications_enabled'] = 'true';
+    await NotificationPrefs.load();
+    failStorageDeletes = true;
+    await pumpSettings(tester);
+
+    await tester.dragUntilVisible(find.text('Disconnect'), find.byType(ListView).first,
+        const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
+
+    expect(find.text("Couldn't remove your saved login. Please try again."), findsOneWidget);
+    expect(store['panel_url'], 'https://panel.example.com');
+    expect(store['notifications_enabled'], 'true');
+    expect(NotificationPrefs.enabled.value, isTrue);
+    expect(serviceCalls, contains('start'));
+  });
+
   testWidgets('a disconnect that fails to remove the login keeps opt-ins allowed', (tester) async {
     store['panel_url'] = 'https://panel.example.com';
     store['api_key'] = 'ptlc_TESTKEY0000';
