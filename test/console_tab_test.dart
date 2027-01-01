@@ -519,6 +519,88 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  Future<List<_StubSocket>> pumpConsole(WidgetTester tester) async {
+    const credentials = Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only');
+    final sockets = <_StubSocket>[];
+    await tester.pumpWidget(MaterialApp(
+      home: DefaultTabController(
+        length: 2,
+        initialIndex: 1,
+        child: Builder(builder: (context) {
+          return Scaffold(
+            body: ConsoleTab(
+              credentials: credentials,
+              server: const PteroServer(identifier: 'abc', name: 'Test'),
+              tabController: DefaultTabController.of(context),
+              socketFactory: (api, identifier) {
+                final socket = _StubSocket(api, identifier);
+                sockets.add(socket);
+                return socket;
+              },
+            ),
+          );
+        }),
+      ),
+    ));
+    sockets.single.emit(const AuthSuccess(firstAuth: true));
+    await tester.pump();
+    await tester.pump();
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    return sockets;
+  }
+
+  testWidgets('manual reconnect keeps the log until replay and replaces it once', (tester) async {
+    final sockets = await pumpConsole(tester);
+    sockets.single.emit(const ConsoleOutput('old line'));
+    sockets.single.emit(const ConsoleOutput('shared line'));
+    sockets.single.emit(const SocketClosed());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Reconnect'));
+    await tester.pump();
+    expect(sockets, hasLength(2));
+    expect(find.text('old line'), findsOneWidget);
+    sockets.last.emit(const AuthSuccess(firstAuth: true));
+    await tester.pump();
+    expect(find.text('old line'), findsOneWidget);
+
+    sockets.last.emit(const ConsoleOutput('shared line'));
+    sockets.last.emit(const ConsoleOutput('new line'));
+    await tester.pumpAndSettle();
+    expect(find.text('old line'), findsNothing);
+    expect(find.text('shared line'), findsOneWidget);
+    expect(find.text('new line'), findsOneWidget);
+  });
+
+  testWidgets('a burst before the next frame queues only one scroll to the newest line', (tester) async {
+    final socket = (await pumpConsole(tester)).single;
+    final controller = tester.widget<ListView>(find.byType(ListView)).controller!;
+    socket.emit(const ConsoleOutput('first'));
+    await tester.idle(); // deliver the event without drawing a frame
+
+    // Place a marker between the first and later lines' callbacks. A second
+    // jump in the same frame would undo the move back to the top.
+    double? firstJump;
+    tester.binding.addPostFrameCallback((_) {
+      firstJump = controller.offset;
+      controller.jumpTo(0);
+    });
+    for (var i = 0; i < 100; i++) {
+      socket.emit(ConsoleOutput('line $i'));
+    }
+    await tester.idle();
+    await tester.pump();
+    expect(firstJump, greaterThan(0));
+    expect(firstJump, controller.position.maxScrollExtent);
+    expect(controller.offset, 0);
+
+    controller.jumpTo(controller.position.maxScrollExtent);
+    socket.emit(const ConsoleOutput('next frame'));
+    await tester.pump();
+    await tester.pump();
+    expect(controller.offset, controller.position.maxScrollExtent);
+  });
+
   testWidgets('new lines auto-scroll only while the user is at the bottom', (tester) async {
     final api = PterodactylApiClient(
       const Credentials(panelUrl: 'https://panel.example.com', apiKey: 'test-only'),

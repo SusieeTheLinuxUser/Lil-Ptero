@@ -17,6 +17,11 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// No reliable reply. A write may already have reached the panel.
+class PanelTransportException extends ApiException {
+  PanelTransportException(super.message);
+}
+
 class PterodactylApiClient {
   final Credentials credentials;
   final http.Client _client;
@@ -79,13 +84,13 @@ class PterodactylApiClient {
       response = await request().timeout(const Duration(seconds: 15));
     } on TimeoutException {
       // Timeouts must not leak transport or credential details.
-      throw ApiException('Panel request timed out. Try again.');
+      throw PanelTransportException('Panel request timed out. Try again.');
     } on FormatException {
       throw ApiException('Invalid panel URL');
     } catch (_) {
       // No exception details: transport errors echo the full request URL, and
       // error messages are shown on screen.
-      throw ApiException('Could not reach panel. Check your connection and try again.');
+      throw PanelTransportException('Could not reach panel. Check your connection and try again.');
     }
     if (response.statusCode == 401) {
       throw ApiException('Invalid API key', statusCode: 401);

@@ -1,5 +1,9 @@
 # Releases, signing and F-Droid
 
+## Unreleased
+
+- Power actions now warn and refresh status if the reply is lost. Reconnecting keeps console history until new output arrives, and busy consoles queue just one scroll per frame.
+
 ## Making a release
 
 One PR from `dev` into `main`, with all of this in it:

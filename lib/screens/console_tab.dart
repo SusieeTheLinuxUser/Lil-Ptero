@@ -61,6 +61,7 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
   Timer? _retryCountdown; // ticks the banner's "Reconnecting in Ns" down once per second
   final _lines = <String>[];
   bool _awaitingReplay = false;
+  bool _scrollPending = false;
   final _commandController = TextEditingController();
   final _scrollController = ScrollController();
   // Same list when the banner appears, so the view stays on the newest line.
@@ -206,8 +207,12 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
       _scrollController.position.maxScrollExtent - _scrollController.position.pixels < 40;
 
   void _scrollToBottom() {
+    // Frames can pause while the socket keeps delivering lines.
+    if (_scrollPending) return;
+    _scrollPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      _scrollPending = false;
+      if (mounted && _scrollController.hasClients) {
         _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       }
     });
@@ -229,10 +234,8 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
     unawaited(_subscription?.cancel().catchError((Object _) {}));
     unawaited(_socket?.dispose().catchError((Object _) {}));
     _socket = null;
-    setState(() {
-      _lines.clear();
-      _retryIn = null;
-    });
+    // As with automatic retries, keep the log until replacement output arrives.
+    _retryIn = null;
     _connect();
   }
 

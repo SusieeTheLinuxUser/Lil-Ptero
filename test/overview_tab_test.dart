@@ -231,6 +231,48 @@ void main() {
     expect(powerRequests, 1);
   });
 
+  for (final failure in [TimeoutException('timeout'), http.ClientException('connection lost')]) {
+    testWidgets('power ${failure.runtimeType} warns and refreshes once without resending', (tester) async {
+      const server = PteroServer(identifier: 'abc', name: 'Survival');
+      final requests = <String>[];
+      await pumpOverview(tester, server: server, onRequest: (request) async {
+        requests.add(request.method);
+        if (request.method == 'POST') throw failure;
+        return http.Response(resourcesBody(state: requests.length == 1 ? 'offline' : 'running'), 200);
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+      await tester.pumpAndSettle();
+
+      expect(requests, ['GET', 'POST', 'GET']);
+      expect(find.text('RUNNING'), findsOneWidget);
+      expect(find.text("The panel didn't answer. The power action may have gone through. Check the server status first."),
+          findsOneWidget);
+      expect(find.textContaining('Try again'), findsNothing);
+    });
+  }
+
+  testWidgets('a power timeout queues a fresh reading behind an older poll', (tester) async {
+    const server = PteroServer(identifier: 'abc', name: 'Survival');
+    final oldPoll = Completer<http.Response>();
+    var reads = 0;
+    await pumpOverview(tester, server: server, onRequest: (request) async {
+      if (request.method == 'POST') throw TimeoutException('timeout');
+      if (++reads == 2) return oldPoll.future;
+      return http.Response(resourcesBody(state: reads == 1 ? 'offline' : 'running'), 200);
+    });
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    oldPoll.complete(http.Response(resourcesBody(state: 'offline'), 200));
+    await tester.pump();
+    await tester.pump();
+    expect(reads, 3);
+    expect(find.text('RUNNING'), findsOneWidget);
+  });
+
   testWidgets('a failed power action shows the panel error and re-enables the buttons',
       (tester) async {
     const server = PteroServer(identifier: 'abc', name: 'Survival');
