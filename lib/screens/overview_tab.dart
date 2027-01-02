@@ -35,6 +35,7 @@ class _OverviewTabState extends State<OverviewTab> {
   bool _busy = false;
   bool _confirming = false; // a confirmation dialog is up
   bool _polling = false;
+  bool _refreshAfterPoll = false;
   Future<void>? _powerInFlight;
 
   @override
@@ -62,13 +63,17 @@ class _OverviewTabState extends State<OverviewTab> {
     super.dispose();
   }
 
-  Future<void> _poll() async {
+  Future<void> _poll({bool afterPower = false}) async {
     // The 4 s timer keeps ticking while the app is backgrounded (the watcher's
     // foreground service runs in this same process), so skip the request unless
     // the app is actually in the foreground.
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
-    if (_polling) return; // don't let a slow old response overwrite newer gauges
+    if (_polling) {
+      // An older poll may predate the action. Queue one fresh reading behind it.
+      if (afterPower) _refreshAfterPoll = true;
+      return;
+    }
     _polling = true;
     try {
       final resources = await _api.getResources(widget.server.identifier);
@@ -82,6 +87,10 @@ class _OverviewTabState extends State<OverviewTab> {
       if (mounted) setState(() => _error = e.message);
     } finally {
       _polling = false;
+      if (_refreshAfterPoll && mounted) {
+        _refreshAfterPoll = false;
+        unawaited(_poll());
+      }
     }
   }
 
@@ -121,6 +130,12 @@ class _OverviewTabState extends State<OverviewTab> {
       try {
         await _api.sendPower(widget.server.identifier, signal);
         if (mounted) await _poll();
+      } on PanelTransportException {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text("The power action may have gone through. The status can take up to 20 seconds to update, so wait before trying again."),
+        ));
+        await _poll(afterPower: true);
       } on ApiException catch (e) {
         // The next successful stats poll must not erase a power failure.
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
