@@ -153,7 +153,8 @@ class _ConsoleTabState extends State<ConsoleTab> with AutomaticKeepAliveClientMi
       case ConsoleOutput(:final line):
         // Follow new output only when the user is already at the bottom;
         // otherwise reading older lines would be impossible on a chatty server.
-        final atBottom = !_scrollController.hasClients ||
+        final atBottom = _awaitingReplay ||
+            !_scrollController.hasClients ||
             _scrollController.position.maxScrollExtent - _scrollController.position.pixels < 40;
         setState(() {
           if (_awaitingReplay) {

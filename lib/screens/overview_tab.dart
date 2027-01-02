@@ -133,7 +133,7 @@ class _OverviewTabState extends State<OverviewTab> {
       } on PanelTransportException {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text("The panel didn't answer. The power action may have gone through. Check the server status first."),
+          content: Text("The power action may have gone through. The status can take up to 20 seconds to update, so wait before trying again."),
         ));
         await _poll(afterPower: true);
       } on ApiException catch (e) {

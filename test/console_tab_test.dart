@@ -572,6 +572,30 @@ void main() {
     expect(find.text('new line'), findsOneWidget);
   });
 
+  testWidgets('a full replay in one frame returns a scrolled-up console to the newest line', (tester) async {
+    final socket = (await pumpConsole(tester)).single;
+    for (var i = 0; i < 200; i++) {
+      socket.emit(ConsoleOutput('old line $i'));
+    }
+    await tester.pumpAndSettle();
+    final controller = tester.widget<ListView>(find.byType(ListView)).controller!;
+    expect(controller.offset, greaterThan(40));
+    controller.jumpTo(0);
+    socket.emit(const SocketClosed());
+    await tester.pumpAndSettle();
+    expect(controller.offset, 0);
+
+    // All lines arrive before layout can shrink the old scroll extent.
+    socket.emit(const AuthSuccess(firstAuth: true));
+    for (var i = 0; i < 200; i++) {
+      socket.emit(ConsoleOutput('replay line $i'));
+    }
+    await tester.pumpAndSettle();
+    expect(controller.position.maxScrollExtent, greaterThan(40));
+    expect(controller.offset, controller.position.maxScrollExtent);
+    expect(find.text('replay line 199'), findsOneWidget);
+  });
+
   testWidgets('a burst before the next frame queues only one scroll to the newest line', (tester) async {
     final socket = (await pumpConsole(tester)).single;
     final controller = tester.widget<ListView>(find.byType(ListView)).controller!;

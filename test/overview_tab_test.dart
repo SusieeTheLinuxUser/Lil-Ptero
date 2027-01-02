@@ -246,7 +246,7 @@ void main() {
 
       expect(requests, ['GET', 'POST', 'GET']);
       expect(find.text('RUNNING'), findsOneWidget);
-      expect(find.text("The panel didn't answer. The power action may have gone through. Check the server status first."),
+      expect(find.text("The power action may have gone through. The status can take up to 20 seconds to update, so wait before trying again."),
           findsOneWidget);
       expect(find.textContaining('Try again'), findsNothing);
     });
